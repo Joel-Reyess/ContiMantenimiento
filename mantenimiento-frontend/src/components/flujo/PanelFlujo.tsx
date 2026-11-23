@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ban, Building2, CheckCircle, ClipboardCheck, History, Loader2, PlayCircle, Plus, Search, Truck, XCircle, Edit3, Info } from 'lucide-react';
 import { Button, Modal, ModalFooter, Textarea, useConfirm, useToast } from '@/components/ui';
 import { formatDateTime } from '@/lib/utils';
@@ -31,6 +31,8 @@ interface PanelFlujoProps {
   version?: string | number;
   /** Por qué todavía no se puede terminar la reparación (PDF 06-nov: checklist completo con evidencias) */
   bloqueoTerminar?: string;
+  /** Avisa qué flujo tiene la orden ("Electrico" o el de contenedores) al cargarla */
+  onFlujo?: (flujo: string | undefined) => void;
 }
 
 type Ventana = null | 'rechazarReporte' | 'cancelarReporte' | 'corregirReporte' | 'agregarHallazgo' | 'rechazarReparacion' | 'seleccion';
@@ -65,7 +67,7 @@ const ACCION_HISTORIAL: Record<string, string> = {
  * Seguimiento del flujo de 7 etapas con las acciones que le tocan al usuario en este momento
  * (PDF 23-oct-2026). Se usa en el detalle de la orden y en el del reporte.
  */
-export function PanelFlujo({ ordenId, reporteId, onTerminar, onCambio, version, bloqueoTerminar }: PanelFlujoProps) {
+export function PanelFlujo({ ordenId, reporteId, onTerminar, onCambio, version, bloqueoTerminar, onFlujo }: PanelFlujoProps) {
   const toast = useToast();
   const { confirmar } = useConfirm();
   const [flujo, setFlujo] = useState<Flujo | null>(null);
@@ -85,11 +87,15 @@ export function PanelFlujo({ ordenId, reporteId, onTerminar, onCambio, version, 
   const [prioridad, setPrioridad] = useState<number>(2);
   const [tipoMantenimiento, setTipoMantenimiento] = useState('Correctivo');
 
+  // En ref: la pantalla puede pasar una función nueva en cada render sin volver a consultar el flujo
+  const onFlujoRef = useRef(onFlujo);
+  onFlujoRef.current = onFlujo;
   const cargar = useCallback(async () => {
     const res = ordenId ? await flujoService.deOrden(ordenId) : reporteId ? await flujoService.deReporte(reporteId) : null;
     if (!res) return;
     if (res.success && res.data) {
       setFlujo(res.data);
+      onFlujoRef.current?.(res.data?.flujo);
       setError('');
     } else setError(res.message || 'No se pudo cargar el seguimiento');
   }, [ordenId, reporteId]);

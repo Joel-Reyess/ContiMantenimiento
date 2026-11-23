@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CapacidadZonas } from '@/components/flujo';
+import { IndicadoresElectricos } from '@/components/dashboard';
 import { Badge, Button, LoadingCard } from '@/components/ui';
 import { reportesService } from '@/services';
 import { formatDateTime } from '@/lib/utils';
@@ -243,6 +244,13 @@ export function LiderDashboard({ rol = 'Lider' }: LiderDashboardProps) {
           </div>
         </div>
       </div>
+
+      {/* Equipos eléctricos de su área (versión final 22-nov: el Líder ve los indicadores de su área) */}
+      {!esOperador && (
+        <div className="max-w-4xl mx-auto w-full">
+          <IndicadoresElectricos ocultarSinEquipos />
+        </div>
+      )}
 
       {/* Recent Reports */}
       <div className="dashboard-card p-6 max-w-4xl mx-auto">

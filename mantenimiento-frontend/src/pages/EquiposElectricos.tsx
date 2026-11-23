@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, CalendarClock, Gauge, Loader2, PlayCircle, RefreshCcw, Zap } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Download, Gauge, Loader2, PlayCircle, RefreshCcw, Zap } from 'lucide-react';
 import { Alert, AlertDescription, Button, Card, Input, LoadingCard, Modal, ModalFooter, SearchInput, Select, useToast } from '@/components/ui';
 import { ReportFailureModal } from '@/components/tecnico';
+import { ExcelCatalogoBotones } from '@/components/excel/ExcelCatalogoBotones';
+import { excelService } from '@/services/excelService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useActualizacion } from '@/hooks/useActualizacion';
 import {
   COLOR_PREVENTIVO,
   colorEstadoEquipo,
+  colorEstadoOrden,
   electricosService,
   fechaDia,
   horas,
@@ -53,7 +56,9 @@ export function EquiposElectricosPage() {
   const [filtroPreventivo, setFiltroPreventivo] = useState('');
   const [ventana, setVentana] = useState<Ventana>(null);
   const [horometro, setHorometro] = useState('');
+  const [porHoras, setPorHoras] = useState(false);
   const [fecha, setFecha] = useState('');
+  const [bajandoPlantilla, setBajandoPlantilla] = useState(false);
   const [errorVentana, setErrorVentana] = useState('');
   const [guardando, setGuardando] = useState(false);
   const [reportar, setReportar] = useState<EquipoElectrico | null>(null);
@@ -94,7 +99,19 @@ export function EquiposElectricosPage() {
     setVentana({ tipo, equipo });
     setErrorVentana('');
     setHorometro('');
+    setPorHoras(false);
     setFecha(equipo.proximoPreventivo ? equipo.proximoPreventivo.slice(0, 10) : '');
+  };
+
+  const descargarPlantilla = async () => {
+    setBajandoPlantilla(true);
+    try {
+      await excelService.descargarPlantilla('equipos-electricos');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'No se pudo descargar la plantilla');
+    } finally {
+      setBajandoPlantilla(false);
+    }
   };
 
   const iniciarPreventivo = async () => {
@@ -104,7 +121,7 @@ export function EquiposElectricosPage() {
     setGuardando(true);
     setErrorVentana('');
     try {
-      const r = await electricosService.iniciarPreventivo(ventana.equipo.vehiculoId, h);
+      const r = await electricosService.iniciarPreventivo(ventana.equipo.vehiculoId, h, porHoras);
       if (!r.success || !r.data) return setErrorVentana(r.message || 'No se pudo iniciar el preventivo');
       toast.exito(r.data.mensaje || r.message || 'Preventivo iniciado');
       setVentana(null);
@@ -132,6 +149,9 @@ export function EquiposElectricosPage() {
   };
 
   const soloLectura = !hasRole(['Administrador', 'Lider', 'Tecnico']);
+  const esAdmin = hasRole(['Administrador', 'SuperUsuario']);
+  // El horómetro solo lo ven el técnico y el Administrador (el servidor no lo manda a los demás)
+  const verHorometro = hasRole(['Administrador', 'SuperUsuario', 'Supervisor', 'Tecnico']);
   const tope = datos.capacidad > 0 ? datos.activas / datos.capacidad : 0;
   const colorTope = datos.activas >= datos.capacidad ? '#ff2d37' : tope >= 0.7 ? '#e6a700' : '#2db928';
   const fuera = datos.equipos.filter((e) => e.estadoEquipo !== 'Operativo').length;
@@ -148,10 +168,26 @@ export function EquiposElectricosPage() {
             Estado de cada equipo y su mantenimiento preventivo (cada {datos.equipos[0]?.periodicidadDias ?? 30} días o por horas de uso, lo que ocurra primero).
           </p>
         </div>
-        <Button variant="outline" onClick={() => void cargar()} className="flex items-center gap-2">
-          <RefreshCcw className="h-4 w-4" /> Actualizar
-        </Button>
+        <div className="flex flex-wrap items-center" style={{ gap: 8 }} data-testid="botones-equipos">
+          <Button variant="outline" onClick={() => void cargar()} className="flex items-center gap-2">
+            <RefreshCcw className="h-4 w-4" /> Actualizar
+          </Button>
+          {esAdmin && (
+            <>
+              <Button variant="outline" onClick={() => void descargarPlantilla()} disabled={bajandoPlantilla} className="flex items-center gap-2" data-testid="plantilla-equipos-electricos">
+                {bajandoPlantilla ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Plantilla
+              </Button>
+              <ExcelCatalogoBotones entidad="equipos-electricos" titulo="equipos eléctricos" onImportado={() => void cargar()} />
+            </>
+          )}
+        </div>
       </div>
+      {esAdmin && (
+        <p className="text-xs text-continental-gray-1" style={{ marginBottom: 0 }} data-testid="nota-plantilla">
+          Carga masiva con la plantilla propia de equipos eléctricos: Número económico, Modelo, Número de serie y Área obligatorios; incluye las
+          columnas opcionales «Fecha del último preventivo» (para no programar todos los equipos el mismo día) y «Horómetro» (lectura inicial, informativa).
+        </p>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4" style={{ gap: 12 }} data-testid="resumen-electricos">
         <Card style={{ padding: 14 }}>
@@ -228,10 +264,13 @@ export function EquiposElectricosPage() {
               </div>
 
               {e.ordenId && (
-                <p className="text-sm" data-testid="orden-abierta">
-                  Orden {e.ordenTipo === 'Preventivo' ? 'preventiva' : 'correctiva'}:{' '}
-                  <Link to={`/ordenes/${e.ordenId}`} className="font-semibold text-continental-blue-dark underline">{e.ordenFolio}</Link>
-                </p>
+                <div className="flex flex-wrap items-center text-sm" style={{ gap: 6 }}>
+                  <span data-testid="orden-abierta">
+                    Orden {e.ordenTipo === 'Preventivo' ? 'preventiva' : 'correctiva'}:{' '}
+                    <Link to={`/ordenes/${e.ordenId}`} className="font-semibold text-continental-blue-dark underline">{e.ordenFolio}</Link>
+                  </span>
+                  {e.estadoOrden && <Distintivo color={colorEstadoOrden(e.estadoOrden)} texto={e.estadoOrden} testid="estado-orden" />}
+                </div>
               )}
 
               <div className="rounded-lg border border-continental-gray-3/70 text-sm" style={{ padding: 10 }}>
@@ -246,10 +285,16 @@ export function EquiposElectricosPage() {
                   {diasTexto(e) ? ` (${diasTexto(e)})` : ''}
                 </p>
                 <p className="text-continental-gray-1">Último: {e.ultimoPreventivo ? new Date(e.ultimoPreventivo).toLocaleDateString('es-MX') : 'sin registro'}</p>
-                <p className="flex items-center text-continental-gray-1" style={{ gap: 6 }} data-testid="horas-equipo">
-                  <Gauge className="h-4 w-4" /> Horómetro: {horas(e.horometro)}
-                  {e.horasPreventivo ? ` · ${e.horasDesdePreventivo !== undefined && e.horasDesdePreventivo !== null ? horas(e.horasDesdePreventivo) : '—'} de ${horas(e.horasPreventivo)}` : ''}
-                </p>
+                {verHorometro ? (
+                  <p className="flex flex-wrap items-center text-continental-gray-1" style={{ gap: 6 }} data-testid="horas-equipo">
+                    <Gauge className="h-4 w-4" /> Horómetro: {horas(e.horometro)}
+                    {e.horasPreventivo ? ` · ${e.horasDesdePreventivo !== undefined && e.horasDesdePreventivo !== null ? horas(e.horasDesdePreventivo) : '—'} de ${horas(e.horasPreventivo)}` : ''}
+                  </p>
+                ) : (
+                  <p className="text-continental-gray-1" data-testid="periodicidad-equipo">
+                    Cada {e.periodicidadDias} días{e.horasPreventivo ? ` o ${horas(e.horasPreventivo)}` : ''}, lo que ocurra primero
+                  </p>
+                )}
               </div>
 
               {e.acciones.length > 0 && (
@@ -283,14 +328,22 @@ export function EquiposElectricosPage() {
           {ventana && (
             <p className="text-sm text-continental-gray-1">
               Estado: <strong>{ventana.equipo.estadoPreventivo}</strong> · próximo {fechaDia(ventana.equipo.proximoPreventivo)}.
-              {ventana.equipo.estadoPreventivo === 'Programado' && ventana.equipo.horasPreventivo
-                ? ` Aún no abre la ventana de ${7} días: solo se puede iniciar si el equipo ya llegó a ${horas(ventana.equipo.horasPreventivo)} desde el último preventivo.`
+              {ventana.equipo.estadoPreventivo === 'Programado'
+                ? ` Aún no abre la ventana de ${7} días: solo se puede iniciar si el taller confirma que ya se alcanzaron las ${horas(ventana.equipo.horasPreventivo ?? 5000)} de uso.`
                 : ''}
             </p>
           )}
-          <Input label="Horómetro actual (horas)" type="number" min={0} step="0.1" value={horometro}
+          <Input label="Horómetro actual (horas) *" type="number" min={0} step="0.1" value={horometro}
             onChange={(ev) => { setHorometro(ev.target.value); setErrorVentana(''); }} data-testid="horometro-preventivo"
             hint={ventana?.equipo.horometro ? `Último registrado: ${horas(ventana.equipo.horometro)}` : undefined} />
+          <label className="flex items-start text-sm text-continental-black" style={{ gap: 8, marginBottom: 0, fontWeight: 500 }}>
+            <input type="checkbox" checked={porHoras} onChange={(ev) => { setPorHoras(ev.target.checked); setErrorVentana(''); }}
+              style={{ width: 18, height: 18, minHeight: 0, padding: 0, flexShrink: 0, marginTop: 2 }} data-testid="por-horas" />
+            <span>
+              Se alcanzaron las horas ({horas(ventana?.equipo.horasPreventivo ?? 5000)}) antes del plazo
+              <span className="block text-xs font-normal text-continental-gray-1">El sistema no lee ni predice las horas: lo decide el taller (revisión de {horas(ventana?.equipo.horasPreventivo ?? 5000)}).</span>
+            </span>
+          </label>
           {errorVentana && <p className="text-sm font-medium text-red-600">{errorVentana}</p>}
         </div>
         <ModalFooter>

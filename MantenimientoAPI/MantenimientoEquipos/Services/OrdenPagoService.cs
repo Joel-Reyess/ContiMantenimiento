@@ -133,7 +133,10 @@ public class OrdenPagoService
                 .Where(u => u.Id == o.TecnicoAsignadoId.Value && u.Empresa != null)
                 .Select(u => new { u.Empresa!.Id, u.Empresa.Nombre })
                 .FirstOrDefaultAsync();
-        var actividades = await ActividadesAsync(o.Id, empresa?.Id);
+        // Equipos eléctricos (versión final 22-nov): la orden de pago nace en $0, pendiente de precio, hasta que el
+        // cliente defina el tarifario de este flujo (la empresa no trabaja por checklist con precio fijo)
+        var electrico = o.Flujo == EquiposElectricosService.Electrico;
+        var actividades = electrico ? new List<ActividadPagoDto>() : await ActividadesAsync(o.Id, empresa?.Id);
         var total = actividades.Sum(a => a.Subtotal);
         var pago = new RegistroPago
         {
@@ -149,8 +152,10 @@ public class OrdenPagoService
             OtrosCostos = 0,
             MontoTotal = total,
             Estado = EstadoPagoEnum.Pendiente,
-            Notas = Recortar($"Generada automáticamente al validar {o.Folio} ({generadaPor})"
-                             + (empresa != null ? $". Tarifas de {empresa.Nombre}" : ". Técnico sin empresa: tarifa base"), 300),
+            Notas = Recortar(electrico
+                ? $"Generada automáticamente al cerrar {o.Folio} ({generadaPor}). Equipo eléctrico: monto pendiente de precio (tarifario por definir)"
+                : $"Generada automáticamente al validar {o.Folio} ({generadaPor})"
+                  + (empresa != null ? $". Tarifas de {empresa.Nombre}" : ". Técnico sin empresa: tarifa base"), 300),
             FechaRegistro = DateTime.UtcNow
         };
         var orden = 1;

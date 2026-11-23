@@ -37,7 +37,8 @@ const ICONO: Record<EtapaFlujo['clave'], typeof FileText> = {
   REPARACION: Wrench,
   PRUEBAS: Gauge,
   TRASLADO_AREA: Truck,
-  ENTREGA: FileSignature,
+  // Liberación: el técnico registra la firma física del Líder y el equipo queda Operativo
+  LIBERACION: FileSignature,
   INICIO: PlayCircle,
   TRASLADO_TALLER: Truck,
   CHECKLIST: ClipboardList,

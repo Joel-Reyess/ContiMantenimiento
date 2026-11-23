@@ -191,7 +191,10 @@ public class OrdenTrabajo
     public string? ResultadoPruebas { get; set; }
     /// <summary>El técnico llevó el equipo a su área</summary>
     public DateTime? FechaTrasladoArea { get; set; }
-    /// <summary>El Líder aprobó la entrega en el sistema (requisito para subir el documento firmado)</summary>
+    /// <summary>
+    /// Versión final (22-nov): el técnico registró la firma del Líder en el documento físico y liberó el equipo
+    /// (queda Operativo). Requisito para subir el documento firmado. AprobacionEntregaPorId = técnico que la registró.
+    /// </summary>
     public DateTime? FechaAprobacionEntrega { get; set; }
     public int? AprobacionEntregaPorId { get; set; }
     /// <summary>Documento de entrega firmado cargado (cierra la orden; queda bloqueado)</summary>
@@ -205,8 +208,18 @@ public class OrdenTrabajo
     [MaxLength(60)]
     public string? CodigoFalla { get; set; }
     public bool? CodigoFallaResuelto { get; set; }
-    /// <summary>Último aviso de entrega pendiente (sin aprobar cada 2 h; sin documento cada N h)</summary>
+    /// <summary>Último aviso de entrega pendiente (sin firma registrada cada 2 h; liberado sin documento a las N h)</summary>
     public DateTime? UltimoAvisoEntrega { get; set; }
+    /// <summary>Correctivo: el técnico terminó la reparación y la orden pasó a pruebas (null otra vez si las pruebas fallan)</summary>
+    public DateTime? FechaFinReparacion { get; set; }
+    /// <summary>Líder que firmó el documento físico de entrega (lo registra el técnico al liberar el equipo)</summary>
+    public int? LiderFirmaId { get; set; }
+    [MaxLength(150)]
+    public string? NombreLiderFirma { get; set; }
+    /// <summary>Preventivo reclasificado a correctivo (el checklist reveló una falla)</summary>
+    public DateTime? FechaReclasificacion { get; set; }
+    [MaxLength(500)]
+    public string? MotivoReclasificacion { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }

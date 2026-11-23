@@ -59,6 +59,10 @@ public class ReporteFalla
     /// </summary>
     public bool PuedeOperar { get; set; } = false;
 
+    /// <summary>Equipos eléctricos: tipo de reporte (síntoma): Código/error, No prende, No avanza…</summary>
+    [MaxLength(60)]
+    public string? TipoReporte { get; set; }
+
     [MaxLength(30)]
     public string TipoMantenimiento { get; set; } = "Correctivo";
 

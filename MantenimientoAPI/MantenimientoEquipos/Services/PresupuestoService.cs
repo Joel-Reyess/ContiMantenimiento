@@ -181,6 +181,8 @@ public class PresupuestoService
     public async Task<CambioSaldo?> DescontarAsync(RegistroPago pago, string? folioOrden, int? vehiculoId, string? vehiculoCodigo, ContextoPresupuesto ctx)
     {
         if (pago.EmpresaId == null || pago.Id == 0) return null;
+        // Equipos eléctricos: sin descuento de saldo hasta que existan precios (versión final 22-nov)
+        if (pago.MontoTotal == 0 && await _db.OrdenesTrabajo.AnyAsync(o => o.Id == pago.OrdenTrabajoId && o.Flujo == EquiposElectricosService.Electrico)) return null;
         if (await _db.MovimientosPresupuesto.AnyAsync(m => m.RegistroPagoId == pago.Id)) return null;
         var antes = await SaldoAsync(pago.EmpresaId.Value);
         var mov = new MovimientoPresupuesto

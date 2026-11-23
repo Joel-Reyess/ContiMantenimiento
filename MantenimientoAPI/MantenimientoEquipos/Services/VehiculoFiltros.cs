@@ -18,6 +18,8 @@ public class FiltroVehiculos
     /// <summary>La pestaña "Contenedores" deja fuera a los Tuggers (tienen su propia pestaña)</summary>
     public TipoVehiculoEnum? ExcluirTipo { get; set; }
     public bool SoloActivos { get; set; } = true;
+    /// <summary>Líder con área (equipos eléctricos, versión final 22-nov): solo los equipos eléctricos de su área</summary>
+    public int? AreaLiderElectricos { get; set; }
 }
 
 /// <summary>
@@ -30,6 +32,13 @@ public static class VehiculoFiltros
     {
         if (f.SoloActivos)
             query = query.Where(v => v.Activo);
+
+        if (f.AreaLiderElectricos.HasValue)
+        {
+            var area = f.AreaLiderElectricos.Value;
+            query = query.Where(v => v.AreaId == area
+                || !db.TiposVehiculo.Any(t => t.Id == (int)v.Tipo && t.FlujoMantenimiento == EquiposElectricosService.Electrico));
+        }
 
         if (f.TiposPermitidos != null && f.TiposPermitidos.Any())
         {

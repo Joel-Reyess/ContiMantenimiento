@@ -65,7 +65,11 @@ public class ReportesController : ControllerBase
             }
         }
 
+        // Equipos eléctricos: el Líder con área ve los de su área aunque no tenga el tipo asignado, y solo esos
+        tiposPermitidos = await _electricos.TiposVisiblesLiderAsync(User.UsuarioFlujo(), tiposPermitidos);
         var reportes = await _reporteService.GetAllAsync(sinOrden, vehiculoId, desde, hasta, tiposPermitidos, busqueda, prioridad, categoriaId, SoloPropiosId());
+        var ocultos = await _electricos.VehiculosFueraDeAreaAsync(User.UsuarioFlujo());
+        if (ocultos.Count > 0) reportes = reportes.Where(r => !ocultos.Contains(r.VehiculoCodigo)).ToList();
         return Ok(ApiResponse<List<ReporteFallaListDto>>.Ok(reportes));
     }
 
@@ -157,13 +161,23 @@ public class ReportesController : ControllerBase
         try
         {
             var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-            // Equipos eléctricos (EQE): el Operador no reporta, se pide el horómetro y la orden nace sola (sin inspección)
+            // Equipos eléctricos (versión final): reportan el Líder de su área o un técnico del proveedor, con tipo de
+            // reporte (síntoma) y descripción; sin horómetro (lo registra el técnico en la inspección previa). La orden
+            // nace sola (sin inspección de planta) y sin saldo de la empresa no se crea.
             var usuario = User.UsuarioFlujo();
-            var electrico = await _electricos.ValidarReporteAsync(request.CodigoVehiculo, request.Horometro, usuario);
+            var tipoReporte = await _electricos.ValidarReporteAsync(request.CodigoVehiculo, request.TipoReporte, request.Descripcion, usuario);
+            var electrico = tipoReporte != null;
+            if (electrico)
+            {
+                // Los componentes del flujo de contenedores no aplican: el diagnóstico lo hace el taller
+                request.ChecklistItems.Clear();
+                request.ChecklistItemIds.Clear();
+                request.ImageFaults.Clear();
+            }
             var reporte = await _reporteService.CreateWithAutoChecklistAsync(request, userId, force && !electrico, electrico);
             if (electrico)
             {
-                var orden = await _electricos.ActivarCorrectivoAsync(reporte.Id, request.Horometro!.Value, usuario);
+                var orden = await _electricos.ActivarCorrectivoAsync(reporte.Id, tipoReporte!, usuario);
                 return CreatedAtAction(nameof(GetById), new { id = reporte.Id },
                     ApiResponse<object>.Ok(new { reporte.Id, reporte.Folio, OrdenId = orden.Id, OrdenFolio = orden.Folio },
                         $"Reporte {reporte.Folio} creado: se generó la orden {orden.Folio} para el proveedor de equipos eléctricos"));

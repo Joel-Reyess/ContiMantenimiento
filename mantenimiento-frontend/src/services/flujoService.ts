@@ -9,8 +9,10 @@ export type EstadoEtapa = 'completada' | 'pendiente' | 'rechazada' | 'bloqueada'
 export interface EtapaFlujo {
   clave:
     | 'REPORTE' | 'INSPECCION' | 'TRASLADO' | 'SELECCION' | 'TALLER' | 'TRASLADO_RETORNO' | 'VALIDACION' | 'DISPONIBLE'
-    // Flujo de equipos eléctricos (correctivo y preventivo)
-    | 'ACEPTACION' | 'INSPECCION_PREVIA' | 'REPARACION' | 'PRUEBAS' | 'TRASLADO_AREA' | 'ENTREGA'
+    // Flujo de equipos eléctricos (versión final 22-nov): correctivo REPORTE › ACEPTACION › INSPECCION_PREVIA ›
+    // REPARACION › PRUEBAS › TRASLADO_AREA (traslado y firma) › LIBERACION › DISPONIBLE; preventivo INICIO ›
+    // TRASLADO_TALLER › CHECKLIST › TRASLADO_AREA › LIBERACION › COMPLETADO
+    | 'ACEPTACION' | 'INSPECCION_PREVIA' | 'REPARACION' | 'PRUEBAS' | 'TRASLADO_AREA' | 'LIBERACION'
     | 'INICIO' | 'TRASLADO_TALLER' | 'CHECKLIST' | 'COMPLETADO';
   nombre: string;
   estado: EstadoEtapa;
@@ -55,17 +57,45 @@ export type AccionFlujo =
   /** Reporte 6: vista previa de la etapa SELECCIÓN y reasignación (Administrador y Gerente) */
   | 'verSeleccion'
   | 'reasignarProveedor'
-  // Flujo de equipos eléctricos
+  // Flujo de equipos eléctricos (versión final: el Líder solo firma el documento físico; el técnico registra la firma)
   | 'aceptarElectrico'
   | 'cancelarElectrico'
+  | 'reasignarElectrico'
   | 'confirmarIngresoTaller'
   | 'inspeccionPrevia'
+  /** En reparación: marcar cada falla resuelta (o por qué no) y agregar fallas encontradas; va con terminarReparacion */
+  | 'fallasReparacion'
   | 'registrarPruebas'
   | 'checklistPreventivo'
+  | 'reclasificarCorrectivo'
   | 'confirmarTrasladoArea'
-  | 'aprobarEntrega'
+  | 'liberarEquipo'
   | 'subirDocumentoEntrega'
   | 'imprimirFormatoEntrega';
+
+/** Opción simple (Líderes del área, técnicos de la empresa) */
+export interface OpcionElectrico {
+  id: number;
+  nombre: string;
+}
+
+/** Falla del diagnóstico estructurado (inspección previa y reparación) */
+export interface FallaDiagnostico {
+  id: number;
+  categoria: string;
+  componenteId?: number;
+  /** Nombre del componente del catálogo, o el texto escrito si es «Otro» */
+  componente: string;
+  tipoFalla: string;
+  esOtro: boolean;
+  observacion?: string;
+  resuelta: boolean;
+  fechaResuelta?: string;
+  /** Por qué no se resolvió (o nota de la resolución) */
+  observacionResolucion?: string;
+  registradaPor?: string;
+  fecha: string;
+}
 
 /** Datos propios del flujo de equipos eléctricos en el seguimiento de la orden */
 export interface ElectricoInfo {
@@ -85,9 +115,29 @@ export interface ElectricoInfo {
   codigoFallaEncontrado?: boolean;
   codigoFalla?: string;
   codigoFallaResuelto?: boolean;
+  /** Firma del Líder registrada y equipo liberado (por el técnico) */
   fechaAprobacionEntrega?: string;
+  /** Técnico que registró la firma del Líder y liberó el equipo */
   aproboEntrega?: string;
+  /** Líder del área que firmó el documento físico */
+  liderFirma?: string;
   fechaDocumentoEntrega?: string;
+  /** Pendiente de aceptación, Aceptada, por ingresar, Inspección previa, En reparación, En pruebas, Por firmar,
+   *  Liberada, pendiente de documento, Disponible, En proceso, Completado, Cancelada */
+  estadoOrden?: string;
+  /** Síntoma con el que se reportó (catálogo: Código/error, No prende...) */
+  tipoReporte?: string;
+  fechaFinReparacion?: string;
+  /** Preventivo reclasificado a correctivo */
+  fechaReclasificacion?: string;
+  motivoReclasificacion?: string;
+  /** El horómetro solo lo ven el técnico y el Administrador */
+  verHorometro?: boolean;
+  fallas?: FallaDiagnostico[];
+  /** Líderes del área del equipo (solo cuando toca registrar la firma) */
+  lideresArea?: OpcionElectrico[];
+  /** Técnicos de la empresa para reasignar (solo el Administrador) */
+  tecnicos?: OpcionElectrico[];
   documentos: { id: number; url: string; nombreArchivo: string; tipoContenido?: string; tamano: number; subidoPor?: string; fecha: string }[];
   checklist: { numero: number; nombre: string; actividades: { id: number; numero: string; descripcion: string; resultado?: 'Bueno' | 'Malo' | null; observacion?: string }[] }[];
   activas: number;

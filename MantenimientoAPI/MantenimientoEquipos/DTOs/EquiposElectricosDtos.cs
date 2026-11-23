@@ -21,9 +21,26 @@ public class ElectricoInfoDto
     public bool? CodigoFallaEncontrado { get; set; }
     public string? CodigoFalla { get; set; }
     public bool? CodigoFallaResuelto { get; set; }
+    /// <summary>Firma del Líder registrada y equipo liberado (por el técnico)</summary>
     public DateTime? FechaAprobacionEntrega { get; set; }
+    /// <summary>Técnico que registró la firma y liberó el equipo</summary>
     public string? AproboEntrega { get; set; }
+    /// <summary>Líder que firmó el documento físico</summary>
+    public string? LiderFirma { get; set; }
     public DateTime? FechaDocumentoEntrega { get; set; }
+    /// <summary>Estado de la orden: Pendiente de aceptación, Aceptada por ingresar, Inspección previa, En reparación, En pruebas, Por firmar, Liberada pendiente de documento, Disponible, Cancelada</summary>
+    public string? EstadoOrden { get; set; }
+    public string? TipoReporte { get; set; }
+    public DateTime? FechaFinReparacion { get; set; }
+    public DateTime? FechaReclasificacion { get; set; }
+    public string? MotivoReclasificacion { get; set; }
+    /// <summary>El horómetro solo lo ve y lo registra el técnico (y el Administrador)</summary>
+    public bool VerHorometro { get; set; }
+    public List<DiagnosticoFallaDto> Fallas { get; set; } = new();
+    /// <summary>Líderes del área del equipo (para registrar quién firmó)</summary>
+    public List<OpcionDto> LideresArea { get; set; } = new();
+    /// <summary>Técnicos de la empresa (para que el Administrador reasigne)</summary>
+    public List<OpcionDto> Tecnicos { get; set; } = new();
     public List<DocumentoEntregaDto> Documentos { get; set; } = new();
     public List<CategoriaResultadoDto> Checklist { get; set; } = new();
     public int Activas { get; set; }
@@ -58,9 +75,124 @@ public class ActividadResultadoDto
     public string? Observacion { get; set; }
 }
 
+public class OpcionDto
+{
+    public int Id { get; set; }
+    public required string Nombre { get; set; }
+}
+
+/// <summary>Falla del diagnóstico estructurado (inspección previa)</summary>
+public class DiagnosticoFallaDto
+{
+    public int Id { get; set; }
+    public required string Categoria { get; set; }
+    public int? ComponenteId { get; set; }
+    public required string Componente { get; set; }
+    public required string TipoFalla { get; set; }
+    public bool EsOtro { get; set; }
+    public string? Observacion { get; set; }
+    public bool Resuelta { get; set; }
+    public DateTime? FechaResuelta { get; set; }
+    public string? ObservacionResolucion { get; set; }
+    public string? RegistradaPor { get; set; }
+    public DateTime Fecha { get; set; }
+}
+
+public class FallaRequest
+{
+    public string? Categoria { get; set; }
+    /// <summary>Componente del catálogo; null con EsOtro = true y la descripción en Otro</summary>
+    public int? ComponenteId { get; set; }
+    public bool EsOtro { get; set; }
+    public string? Otro { get; set; }
+    public string? TipoFalla { get; set; }
+    public string? Observacion { get; set; }
+}
+
 public class InspeccionPreviaRequest
 {
+    /// <summary>Trabajo a realizar (opcional)</summary>
     public string? Diagnostico { get; set; }
+    /// <summary>Horómetro actual (informativo, obligatorio)</summary>
+    public decimal? Horometro { get; set; }
+    public List<FallaRequest> Fallas { get; set; } = new();
+}
+
+/// <summary>En reparación: resuelta, o por qué no se resolvió</summary>
+public class ResolverFallaRequest
+{
+    public bool Resuelta { get; set; }
+    public string? Observacion { get; set; }
+}
+
+public class LiberarEquipoRequest
+{
+    /// <summary>Líder del área que firmó el documento físico</summary>
+    public int? LiderId { get; set; }
+    /// <summary>Nombre del Líder si no está en la lista (el área no tiene Líderes registrados)</summary>
+    public string? NombreLider { get; set; }
+}
+
+public class MotivoRequest
+{
+    public string? Motivo { get; set; }
+}
+
+public class ReasignarElectricoRequest
+{
+    public int TecnicoId { get; set; }
+    public string? Motivo { get; set; }
+}
+
+/// <summary>Catálogo de fallas para elegir (lo activo) o para administrarlo (todo)</summary>
+public class CatalogoFallasDto
+{
+    public List<OpcionCatalogoDto> TiposReporte { get; set; } = new();
+    public List<OpcionCatalogoDto> Categorias { get; set; } = new();
+    public List<OpcionCatalogoDto> TiposFalla { get; set; } = new();
+    public List<OpcionCatalogoDto> Componentes { get; set; } = new();
+}
+
+public class OpcionCatalogoDto
+{
+    public int Id { get; set; }
+    public required string Lista { get; set; }
+    public int? TipoVehiculoId { get; set; }
+    public string? Categoria { get; set; }
+    public required string Nombre { get; set; }
+    public int Orden { get; set; }
+    public bool Activo { get; set; }
+}
+
+public class OpcionCatalogoRequest
+{
+    public string? Lista { get; set; }
+    public int? TipoVehiculoId { get; set; }
+    public string? Categoria { get; set; }
+    public string? Nombre { get; set; }
+    public bool Activo { get; set; } = true;
+}
+
+/// <summary>Falla registrada como «Otro», pendiente de que el Administrador la revise</summary>
+public class FallaOtroDto
+{
+    public int Id { get; set; }
+    public int OrdenId { get; set; }
+    public string? OrdenFolio { get; set; }
+    public string? Equipo { get; set; }
+    public int? TipoVehiculoId { get; set; }
+    public string? Tipo { get; set; }
+    public required string Categoria { get; set; }
+    public required string Descripcion { get; set; }
+    public string? TipoFalla { get; set; }
+    public string? RegistradaPor { get; set; }
+    public DateTime Fecha { get; set; }
+}
+
+public class AgregarOtroRequest
+{
+    /// <summary>Nombre con el que entra al catálogo (si no, el texto que escribió el técnico)</summary>
+    public string? Nombre { get; set; }
 }
 
 public class PruebasRequest
@@ -91,6 +223,8 @@ public class IniciarPreventivoRequest
 {
     public int VehiculoId { get; set; }
     public decimal? Horometro { get; set; }
+    /// <summary>El taller detectó que se alcanzaron las horas antes del plazo (el sistema no lee ni predice las horas)</summary>
+    public bool PorHoras { get; set; }
 }
 
 public class AjustarPreventivoRequest
@@ -117,6 +251,8 @@ public class EquipoElectricoDto
     public string? NumeroSerie { get; set; }
     public required string EstadoEquipo { get; set; }
     public string? SubestadoEquipo { get; set; }
+    /// <summary>Estado de la orden abierta (Pendiente de aceptación, En reparación, Por firmar…)</summary>
+    public string? EstadoOrden { get; set; }
     public int? OrdenId { get; set; }
     public string? OrdenFolio { get; set; }
     public string? OrdenTipo { get; set; }
@@ -180,6 +316,17 @@ public class IndicadoresElectricosDto
     public int Capacidad { get; set; }
     public string? Proveedor { get; set; }
     public List<FallasEquipoDto> FallasRecurrentes { get; set; } = new();
+    /// <summary>Fallas más frecuentes del diagnóstico (catálogo), últimos 180 días</summary>
+    public List<ConteoFallaDto> FallasPorComponente { get; set; } = new();
+    public List<ConteoFallaDto> FallasPorCategoria { get; set; } = new();
+    public List<ConteoFallaDto> FallasPorTipoFalla { get; set; } = new();
+}
+
+public class ConteoFallaDto
+{
+    public required string Nombre { get; set; }
+    public string? Detalle { get; set; }
+    public int Total { get; set; }
 }
 
 public class FueraServicioTipoDto

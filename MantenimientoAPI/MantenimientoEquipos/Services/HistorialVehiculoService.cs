@@ -225,7 +225,7 @@ public class HistorialVehiculoService
                         ("Inspección previa", o.FechaInspeccionPrevia), ("Inicio de reparación", o.FechaInicio),
                         ("Reparación terminada", o.FechaFinalizacion), ("Pruebas aprobadas", o.FechaPruebas),
                         ("Entregada en zona de reparados", o.FechaTrasladoRetorno), ("Equipo en su área", o.FechaTrasladoArea),
-                        ("Entrega aprobada por el Líder", o.FechaAprobacionEntrega), ("Documento firmado", o.FechaDocumentoEntrega),
+                        ("Firma del Líder registrada (equipo liberado)", o.FechaAprobacionEntrega), ("Documento firmado", o.FechaDocumentoEntrega),
                         ("Validada / disponible", o.FechaValidacion)
                     }
                     .Where(x => x.Fecha.HasValue)

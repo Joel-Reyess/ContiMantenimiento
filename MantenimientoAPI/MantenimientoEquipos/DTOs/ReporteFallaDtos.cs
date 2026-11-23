@@ -56,8 +56,10 @@ public class ReporteFallaCreateRequest
     
     public List<ChecklistItemSelectionDto> ChecklistItems { get; set; } = new();
     public List<ReportImageFaultCreateDto> ImageFaults { get; set; } = new();
-    /// <summary>Horómetro actual: obligatorio en equipos eléctricos (EQE)</summary>
+    /// <summary>Ya no se usa al reportar equipos eléctricos (versión final): el técnico lo registra en la inspección previa</summary>
     public decimal? Horometro { get; set; }
+    /// <summary>Equipos eléctricos: tipo de reporte (síntoma) del catálogo; obligatorio</summary>
+    public string? TipoReporte { get; set; }
 }
 
 public class ChecklistItemSelectionDto

@@ -4,7 +4,7 @@ import type { ApiResponse } from '@/interfaces';
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 /** Módulos que se pueden importar (los que se exportan son más; ver ExcelExportService en el backend) */
-export type EntidadImportable = 'vehiculos' | 'inventario' | 'areas' | 'prefijos' | 'usuarios';
+export type EntidadImportable = 'vehiculos' | 'equipos-electricos' | 'inventario' | 'areas' | 'prefijos' | 'usuarios';
 
 /** Excel (.xlsx, con hojas) o CSV (un .csv por módulo; "todo" = .zip con un .csv por hoja) */
 export type FormatoExport = 'xlsx' | 'csv';
@@ -12,6 +12,7 @@ export type FormatoExport = 'xlsx' | 'csv';
 /** Nombre de la hoja de cada módulo: el archivo de "Exportar todo" la trae y la importación la busca por nombre */
 export const HOJA_DE: Record<EntidadImportable, string> = {
   vehiculos: 'Vehículos',
+  'equipos-electricos': 'Equipos eléctricos',
   inventario: 'Inventario',
   areas: 'Áreas',
   prefijos: 'Prefijos',
