@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { CalendarClock, Clock, Gauge, Wrench, Zap } from 'lucide-react';
 import { Alert, AlertDescription, Spinner } from '@/components/ui';
 import { useActualizacion } from '@/hooks/useActualizacion';
-import { COLOR_PREVENTIVO, electricosService, type IndicadoresElectricos as Indicadores } from '@/services/electricosService';
+import { COLOR_PREVENTIVO, electricosService, type ConteoFalla, type IndicadoresElectricos as Indicadores } from '@/services/electricosService';
 import { KPICard } from './KPICard';
 
 // Celdas con estilo en línea: index.css anula los padding de Tailwind (`* { padding: 0 }`)
@@ -25,12 +25,46 @@ function Barra({ valor, max }: { valor: number; max: number }) {
   );
 }
 
+/** Ranking compacto de fallas del diagnóstico (nombre, detalle y total con barra) */
+function Ranking({ titulo, filas, testid }: { titulo: string; filas: ConteoFalla[]; testid: string }) {
+  const max = Math.max(0, ...filas.map((f) => f.total));
+  return (
+    <div className="flex flex-col" style={{ gap: 6, minWidth: 0 }} data-testid={testid}>
+      <p className="text-sm font-semibold text-continental-black">{titulo}</p>
+      {filas.length === 0 ? (
+        <p className="text-sm text-continental-gray-1">Sin fallas registradas.</p>
+      ) : (
+        <ol className="flex flex-col text-sm" style={{ gap: 8 }}>
+          {filas.map((f, i) => (
+            <li key={`${f.nombre}-${f.detalle ?? ''}`} className="flex flex-col" style={{ gap: 2 }}>
+              <span className="flex justify-between" style={{ gap: 8 }}>
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <span className="text-continental-gray-1">{i + 1}.</span> {f.nombre}
+                  {f.detalle ? <span className="text-continental-gray-1"> ({f.detalle})</span> : null}
+                </span>
+                <span className="font-medium">{f.total}</span>
+              </span>
+              <Barra valor={f.total} max={max} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+interface IndicadoresElectricosProps {
+  /** No pinta nada si no hay equipos eléctricos (p. ej. el Líder de un área sin equipos eléctricos) */
+  ocultarSinEquipos?: boolean;
+}
+
 /**
  * Indicadores de equipos eléctricos (EQE-12): equipos fuera de servicio por tipo y motivo, tiempo promedio fuera de
  * servicio (órdenes cerradas en 90 días), cumplimiento de preventivos, vencidos y próximos, órdenes activas contra el
- * tope del proveedor y fallas recurrentes por equipo (correctivos en 180 días).
+ * tope del proveedor, fallas recurrentes por equipo (correctivos en 180 días) y fallas más frecuentes del diagnóstico
+ * por componente, categoría y tipo de falla. El Líder ve los de su área.
  */
-export function IndicadoresElectricos() {
+export function IndicadoresElectricos({ ocultarSinEquipos = false }: IndicadoresElectricosProps = {}) {
   const [datos, setDatos] = useState<Indicadores | null>(null);
   const [error, setError] = useState('');
 
@@ -50,6 +84,7 @@ export function IndicadoresElectricos() {
   useActualizacion(cargar);
 
   const maxFallas = Math.max(0, ...(datos?.fallasRecurrentes ?? []).map((f) => f.correctivos));
+  if (ocultarSinEquipos && (!datos || datos.totalEquipos === 0)) return null;
 
   return (
     <section className="dashboard-card flex flex-col gap-5" data-testid="indicadores-electricos">
@@ -137,6 +172,15 @@ export function IndicadoresElectricos() {
                   ))}
                 </ul>
               )}
+            </div>
+          </div>
+
+          <div className="flex flex-col" style={{ gap: 10 }} data-testid="fallas-frecuentes">
+            <p className="text-base font-semibold text-continental-black">Fallas más frecuentes (diagnóstico, 180 días)</p>
+            <div className="grid grid-cols-1 md:grid-cols-3" style={{ gap: 16 }}>
+              <Ranking titulo="Por componente" filas={datos.fallasPorComponente ?? []} testid="fallas-por-componente" />
+              <Ranking titulo="Por categoría" filas={datos.fallasPorCategoria ?? []} testid="fallas-por-categoria" />
+              <Ranking titulo="Por tipo de falla" filas={datos.fallasPorTipoFalla ?? []} testid="fallas-por-tipo" />
             </div>
           </div>
         </>

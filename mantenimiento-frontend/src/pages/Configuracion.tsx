@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState, type ReactNode } from 'react';
-import { Settings, Plus, Loader2, RefreshCcw, ListChecks, Trash2, Package, Users, AlertTriangle, Calendar, FileText, Upload, FileSpreadsheet, MapPin, Truck, Tag, UserCheck, Database, ArrowLeft, History, Warehouse, Building2, Zap, ClipboardCheck } from 'lucide-react';
+import { Settings, Plus, Loader2, RefreshCcw, ListChecks, Trash2, Package, Users, AlertTriangle, Calendar, FileText, Upload, FileSpreadsheet, MapPin, Truck, Tag, UserCheck, Database, ArrowLeft, History, Warehouse, Building2, Zap, ClipboardCheck, Stethoscope } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getFullImageUrl } from '@/lib/utils';
 import {
@@ -59,6 +59,7 @@ const MODULOS: { titulo: string; descripcion: string; ruta: string; icono: React
   { titulo: 'Catálogo de áreas', descripcion: 'Áreas o ubicaciones y su supervisor.', ruta: '/configuracion/areas', icono: <MapPin className="h-7 w-7" /> },
   { titulo: 'Checklists', descripcion: 'Un checklist por tipo de vehículo: sus actividades (título, descripción y costo base) y tarifas por empresa.', ruta: '/configuracion/checklists', icono: <ListChecks className="h-7 w-7" /> },
   { titulo: 'Checklist preventivo (equipos eléctricos)', descripcion: 'Categorías y actividades del preventivo de montacargas, tuggers y traspaletas (Buen estado / Mal estado).', ruta: '/configuracion/checklist-preventivo', icono: <ClipboardCheck className="h-7 w-7" /> },
+  { titulo: 'Catálogo de fallas (equipos eléctricos)', descripcion: 'Tipos de reporte, categorías, componentes por tipo y tipos de falla del diagnóstico; revisión de las fallas «Otro».', ruta: '/catalogo-fallas', icono: <Stethoscope className="h-7 w-7" /> },
   { titulo: 'Empresas proveedoras', descripcion: 'Empresas que hacen las reparaciones; cada una con sus tarifas.', ruta: '/empresas-proveedoras', icono: <Building2 className="h-7 w-7" /> },
   { titulo: 'Tipos de vehículo', descripcion: 'Tipos de contenedor, imágenes y capacidad del taller.', ruta: '/configuracion/tipos', icono: <Truck className="h-7 w-7" /> },
   { titulo: 'Prefijos de vehículos', descripcion: 'Prefijos del código para detectar el tipo automáticamente.', ruta: '/gestion-prefijos', icono: <Tag className="h-7 w-7" /> },

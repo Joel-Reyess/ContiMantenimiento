@@ -15,6 +15,7 @@ import {
   catalogosService,
   vehicleImagePointsService
 } from '@/services';
+import { electricosService } from '@/services/electricosService';
 import { Prioridad } from '@/interfaces/Api.interface';
 import type {
   ReporteFallaCreateRequest,
@@ -96,12 +97,15 @@ export function ReportFailureModal({
   const submittingRef = useRef(false);
   const { hasRole } = useAuth();
   const [error, setError] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'vehiculo' | 'prioridad' | 'tipoMantenimiento' | 'trabajos' | 'horometro' | 'descripcion', string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'vehiculo' | 'prioridad' | 'tipoMantenimiento' | 'trabajos' | 'tipoReporte' | 'descripcion', string>>>({});
   const [showConfirmDuplicate, setShowConfirmDuplicate] = useState(false);
   const [duplicateInfo, setDuplicateInfo] = useState<{ tipo: 'orden' | 'reporte'; folio: string; fecha?: string } | null>(null);
   const [tiposVehiculoCatalogo, setTiposVehiculoCatalogo] = useState<Array<{ id: number; nombre: string; imagenUrl?: string; imagenFallasUrl?: string; flujoMantenimiento?: string }>>([]);
-  // Equipos eléctricos (EQE): horómetro y falla escrita; el Operador no reporta (avisa al Líder)
-  const [horometro, setHorometro] = useState('');
+  // Equipos eléctricos (versión final 22-nov): tipo de reporte (síntoma) del catálogo y descripción; reportan solo el
+  // Líder (equipos de su área) y el Técnico del proveedor. El horómetro lo registra el técnico en la inspección previa.
+  const [tipoReporte, setTipoReporte] = useState('');
+  const [tiposReporte, setTiposReporte] = useState<string[] | null>(null);
+  const [errorTiposReporte, setErrorTiposReporte] = useState('');
   const [descripcionFalla, setDescripcionFalla] = useState('');
   const [tipoVehiculoIdSeleccionado, setTipoVehiculoIdSeleccionado] = useState<number | null>(null);
   const [tipoVehiculoNombreSeleccionado, setTipoVehiculoNombreSeleccionado] = useState('');
@@ -130,7 +134,26 @@ export function ReportFailureModal({
   const actividadesConComponente = new Set(Object.values(actividadPorPunto).filter(Boolean).map((a) => a!.id));
   const otrasActividades = checklistItems.filter((i) => !actividadesConComponente.has(i.id));
   const esElectrico = tiposVehiculoCatalogo.find((t) => t.id === tipoVehiculoIdSeleccionado)?.flujoMantenimiento === 'Electrico';
-  const soloOperador = hasRole(['Operador']) && !hasRole(['Administrador', 'Lider', 'Tecnico']);
+  // Mismos mensajes que el servidor (403): en equipos eléctricos el Operador y el Administrador no reportan
+  const sinPermisoElectrico = hasRole(['Lider', 'Tecnico'])
+    ? ''
+    : hasRole(['Administrador', 'SuperUsuario', 'Supervisor'])
+      ? 'En los equipos eléctricos el reporte lo crea el Líder del área o un técnico del proveedor; el Administrador lo consulta.'
+      : 'En los equipos eléctricos el Operador no crea reportes: avisa al Líder de tu área para que lo reporte.';
+
+  // Tipos de reporte del catálogo de fallas: se cargan la primera vez que se elige un equipo eléctrico
+  useEffect(() => {
+    if (!esElectrico || tiposReporte !== null) return;
+    let vigente = true;
+    void electricosService.catalogo().then((r) => {
+      if (!vigente) return;
+      if (r.success && r.data) {
+        setTiposReporte(r.data.tiposReporte.filter((t) => t.activo).map((t) => t.nombre));
+        setErrorTiposReporte('');
+      } else setErrorTiposReporte(r.message || 'No se pudieron cargar los tipos de reporte.');
+    });
+    return () => { vigente = false; };
+  }, [esElectrico, tiposReporte]);
 
   /** Orden activa o reporte pendiente para el vehículo: se pide confirmación antes de crear otro */
   const getDuplicate = (res: any): { tipo: 'orden' | 'reporte'; folio: string; fecha?: string } | null => {
@@ -429,7 +452,7 @@ const checklistReqSeqRef = useRef(0);
     setCodigoVehiculo('');
     setPrioridad('');
     setTipoMantenimiento('');
-    setHorometro('');
+    setTipoReporte('');
     setDescripcionFalla('');
     setFotos([]);
     setChecklistItems([]);
@@ -516,7 +539,7 @@ const checklistReqSeqRef = useRef(0);
       if (autoSelect) setSelectedChecklistItems(items.map((i) => i.id));
       else setSelectedChecklistItems([]);
       setChecklistQuantities({});
-      // Equipos eléctricos: el reporte no necesita actividades (basta la falla y el horómetro)
+      // Equipos eléctricos: el reporte no lleva actividades (tipo de reporte y descripción; el diagnóstico lo hace el taller)
       const tipoElectrico = tiposVehiculoCatalogo.find((t) => t.id === tipoNum)?.flujoMantenimiento === 'Electrico';
       setError(items.length === 0 && !tipoElectrico ? 'No hay checklist configurado para este tipo de vehículo.' : '');
     } catch (err) {
@@ -657,17 +680,18 @@ const checklistReqSeqRef = useRef(0);
     const errores: typeof fieldErrors = {};
     if (!code) errores.vehiculo = 'Selecciona o escanea el vehículo.';
     else if (!vehiculoSeleccionado) errores.vehiculo = `El vehículo ${code} no está registrado en la plataforma. Regístralo en Flota de Contenedores antes de generar el reporte de falla.`;
-    if (!prioridad) errores.prioridad = 'Selecciona el nivel de prioridad.';
-    if (!tipoMantenimiento && !esElectrico) errores.tipoMantenimiento = 'Selecciona el tipo de mantenimiento.';
     if (esElectrico) {
-      if (soloOperador) errores.vehiculo = 'En los equipos eléctricos el Operador no crea reportes: avisa al Líder de tu área para que lo reporte.';
-      if (!(Number(horometro) > 0)) errores.horometro = 'Captura el horómetro actual del equipo.';
-      if (!descripcionFalla.trim()) errores.descripcion = 'Describe la falla del equipo.';
+      // Equipos eléctricos: equipo, tipo de reporte y descripción (sin prioridad, componentes ni horómetro)
+      if (sinPermisoElectrico) errores.vehiculo = sinPermisoElectrico;
+      if (!tipoReporte) errores.tipoReporte = 'Elige el tipo de reporte (síntoma).';
+      if (!descripcionFalla.trim()) errores.descripcion = 'Escribe la descripción de la falla.';
+      setFieldErrors(errores);
+      return Object.keys(errores).length === 0;
     }
+    if (!prioridad) errores.prioridad = 'Selecciona el nivel de prioridad.';
+    if (!tipoMantenimiento) errores.tipoMantenimiento = 'Selecciona el tipo de mantenimiento.';
     const otrasElegidas = selectedChecklistItems.filter((id) => otrasActividades.some((a) => a.id === id));
-    if (esElectrico) {
-      if (selectedImageFaults.some((f) => (cantidadesComponente[f.vehicleImagePointId ?? 0] ?? 1) < 1)) errores.trabajos = 'Cada componente seleccionado debe tener una cantidad de 1 o más.';
-    } else if (otrasElegidas.length === 0 && selectedImageFaults.length === 0) {
+    if (otrasElegidas.length === 0 && selectedImageFaults.length === 0) {
       errores.trabajos = 'Selecciona al menos un componente con falla.';
     } else if (
       selectedImageFaults.some((f) => (cantidadesComponente[f.vehicleImagePointId ?? 0] ?? 1) < 1) ||
@@ -715,21 +739,31 @@ const checklistReqSeqRef = useRef(0);
     const visualSummary = visualNames.length > 0 ? `Fallas visuales: ${visualNames.join(', ')}` : '';
     const descripcionCompuesta = [itemsSummary, visualSummary].filter(Boolean).join(' | ');
 
-    const reporteData: ReporteFallaCreateRequest = {
-      codigoVehiculo: code,
-      descripcion: esElectrico
-        ? [descripcionFalla.trim(), descripcionCompuesta].filter(Boolean).join(' | ')
-        : descripcionCompuesta || 'Reporte de falla generado desde selector visual/checklist',
-      prioridad: Prioridad[prioridad as keyof typeof Prioridad] || Prioridad.Media,
-      // PDF 06-nov: lo decide el tipo de mantenimiento; la prioridad solo es informativa.
-      // Equipos eléctricos: el reporte siempre es correctivo (el preventivo lo inicia el técnico) y el equipo sale de operación
-      puedeOperar: esElectrico ? false : tipoMantenimiento !== 'Correctivo',
-      tipoMantenimiento: esElectrico ? 'Correctivo' : tipoMantenimiento,
-      horometro: esElectrico ? Number(horometro) : undefined,
-      checklistItemIds: [], // Legacy
-      checklistItems: trabajos.map((t) => ({ id: t.id, cantidad: t.cantidad })), // New structure
-      imageFaults: selectedImageFaults
-    };
+    const reporteData: ReporteFallaCreateRequest = esElectrico
+      ? {
+          // Equipos eléctricos: siempre correctivo (el preventivo lo inicia el técnico), el equipo sale de operación;
+          // sin componentes ni prioridad (el diagnóstico lo hace el taller en la inspección previa)
+          codigoVehiculo: code,
+          descripcion: descripcionFalla.trim(),
+          tipoReporte,
+          prioridad: Prioridad.Media,
+          puedeOperar: false,
+          tipoMantenimiento: 'Correctivo',
+          checklistItemIds: [],
+          checklistItems: [],
+          imageFaults: []
+        }
+      : {
+          codigoVehiculo: code,
+          descripcion: descripcionCompuesta || 'Reporte de falla generado desde selector visual/checklist',
+          prioridad: Prioridad[prioridad as keyof typeof Prioridad] || Prioridad.Media,
+          // PDF 06-nov: lo decide el tipo de mantenimiento; la prioridad solo es informativa.
+          puedeOperar: tipoMantenimiento !== 'Correctivo',
+          tipoMantenimiento,
+          checklistItemIds: [], // Legacy
+          checklistItems: trabajos.map((t) => ({ id: t.id, cantidad: t.cantidad })), // New structure
+          imageFaults: selectedImageFaults
+        };
 
     return { code, trabajos, componentes, reporteData };
   };
@@ -776,10 +810,12 @@ const checklistReqSeqRef = useRef(0);
         }
 
         // El reporte ya existe: se cierra la ventana aunque fallen fotos, para no poder generarlo dos veces
+        // (equipos eléctricos: el mensaje del servidor trae la orden que se generó)
+        const creado = esElectrico && response.message ? response.message : `Reporte ${folio ?? ''} creado con éxito`;
         if (fotosFallidas > 0) {
-          showGlobalToast(`Reporte ${folio ?? ''} creado, pero ${fotosFallidas} foto(s) no se pudieron subir`, 'aviso');
+          showGlobalToast(`${creado}, pero ${fotosFallidas} foto(s) no se pudieron subir`, 'aviso');
         } else {
-          showGlobalToast(`Reporte ${folio ?? ''} creado con éxito`);
+          showGlobalToast(creado);
         }
         window.dispatchEvent(new CustomEvent('notifications:refresh'));
         onSuccess?.(reporteId);
@@ -842,9 +878,67 @@ const checklistReqSeqRef = useRef(0);
     const fila = (etiqueta: string, valor: React.ReactNode) => (
       <div className="flex flex-col gap-1 sm:flex-row sm:gap-3">
         <span className="w-48 flex-shrink-0 text-sm font-semibold text-gray-600">{etiqueta}</span>
-        <span className="text-sm text-gray-900">{valor}</span>
+        <span className="text-sm text-gray-900" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{valor}</span>
       </div>
     );
+
+    // Equipos eléctricos: resumen y "Confirmar reporte"; el equipo queda fuera de servicio desde ese momento
+    if (esElectrico) {
+      return (
+        <div className="flex flex-col gap-5" data-testid="vista-previa-reporte">
+          <div>
+            <h3 className="text-xl font-bold text-gray-900">Confirma el reporte</h3>
+            <p className="text-sm text-gray-600">Revisa que todo esté correcto. Así se va a registrar:</p>
+          </div>
+          <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-gray-50" style={{ padding: 16 }} data-testid="resumen-reporte-electrico">
+            {fila(
+              'Equipo',
+              <>
+                <span className="font-mono font-bold">{code}</span>
+                {tipoVehiculoNombreSeleccionado ? ` · ${tipoVehiculoNombreSeleccionado}` : ''}
+                {area ? ` · ${area}` : ''}
+              </>
+            )}
+            {fila('Tipo de reporte', reporteData.tipoReporte)}
+            {fila('Descripción de la falla', reporteData.descripcion)}
+            {fila('Mantenimiento', 'Correctivo: la orden de trabajo se genera sola para el proveedor de equipos eléctricos')}
+            {fotos.length > 0 && fila('Imágenes adjuntas', `${fotos.length}`)}
+          </div>
+          {fotos.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {fotos.map((foto, i) => (
+                <img key={i} src={urlsFotos[i]} alt={`Imagen ${i + 1} (${foto.name})`} className="h-20 w-20 rounded-lg border object-cover" />
+              ))}
+            </div>
+          )}
+          <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 text-sm text-amber-900" style={{ padding: 14 }} data-testid="aviso-fuera-servicio">
+            <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+            <span>
+              Al confirmar, el equipo <strong>{code}</strong> queda <strong>Fuera de servicio</strong> (pendiente de ingreso al taller) desde este
+              momento y no debe operarse hasta que el taller lo libere.
+            </span>
+          </div>
+          {error && (
+            <div className="rounded-lg border border-red-200 bg-red-50 text-sm text-red-700" style={{ padding: 12 }} data-testid="error-reporte">
+              {error}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-3 pt-2">
+            <Button variant="outline" onClick={() => { setError(''); setStep('form'); }} className="flex-1" disabled={isSubmitting}>
+              Corregir
+            </Button>
+            <Button
+              onClick={() => void handleSubmit(false)}
+              disabled={isSubmitting}
+              className="flex-1 whitespace-normal bg-yellow-500 hover:bg-yellow-600 text-white"
+              data-testid="confirmar-reporte"
+            >
+              {isSubmitting ? 'Enviando...' : 'Confirmar reporte'}
+            </Button>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="flex flex-col gap-5" data-testid="vista-previa-reporte">
@@ -864,7 +958,6 @@ const checklistReqSeqRef = useRef(0);
           )}
           {fila('Tipo de mantenimiento', `${reporteData.tipoMantenimiento} · ${reporteData.puedeOperar ? 'El vehículo puede continuar operando' : 'El vehículo no puede operar'}`)}
           {fila('Prioridad', `${prioridad} (informativa para mantenimiento)`)}
-          {esElectrico && fila('Horómetro', `${horometro} h`)}
           {fila('Descripción de la falla', reporteData.descripcion)}
         </div>
 
@@ -1122,7 +1215,8 @@ const checklistReqSeqRef = useRef(0);
         </div>
 
         <div className="p-8 md:p-10 space-y-6" style={{ padding: '3rem 3.5rem' }}>
-          {error && (
+          {/* En la confirmación del reporte eléctrico el error sale junto al botón "Confirmar reporte" */}
+          {error && !(step === 'preview' && esElectrico) && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
               {error}
             </div>
@@ -1194,7 +1288,8 @@ const checklistReqSeqRef = useRef(0);
                   {errorCampo('vehiculo')}
                 </div>
 
-                <div>
+                {/* Equipos eléctricos: sin prioridad (el documento pide equipo, tipo de reporte y descripción) */}
+                <div style={esElectrico ? { display: 'none' } : undefined}>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     Prioridad *
                   </label>
@@ -1223,36 +1318,40 @@ const checklistReqSeqRef = useRef(0);
                 {esElectrico && (
                   <div className="flex flex-col rounded-lg border border-blue-200 bg-blue-50" style={{ padding: 12, gap: 10 }} data-testid="datos-electrico">
                     <p className="text-sm text-blue-900" style={{ marginBottom: 0 }}>
-                      Equipo eléctrico: el reporte genera la orden de trabajo para el proveedor de equipos eléctricos y el equipo
-                      queda fuera de servicio al ingresar al taller.
+                      Equipo eléctrico: al confirmar el reporte se genera sola la orden de trabajo para el proveedor de equipos eléctricos
+                      y el equipo queda fuera de servicio desde ese momento. El diagnóstico y el horómetro los registra el técnico en el taller.
                     </p>
-                    {soloOperador && (
+                    {sinPermisoElectrico && (
                       <p className="text-sm font-semibold text-red-700" style={{ marginBottom: 0 }} data-testid="operador-electrico">
-                        En los equipos eléctricos el Operador no crea reportes: avisa al Líder de tu área para que lo reporte.
+                        {sinPermisoElectrico}
                       </p>
                     )}
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="horometro-reporte">Horómetro actual (h) *</label>
-                      <input
-                        id="horometro-reporte"
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        value={horometro}
-                        data-testid="horometro"
-                        onChange={(e) => { setHorometro(e.target.value); setFieldErrors((f) => ({ ...f, horometro: undefined })); }}
-                        className="w-full rounded-lg border border-gray-300"
-                        style={bordeError('horometro')}
-                      />
-                      {errorCampo('horometro')}
+                      <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="tipo-reporte-electrico">Tipo de reporte *</label>
+                      <select
+                        id="tipo-reporte-electrico"
+                        value={tipoReporte}
+                        data-testid="tipo-reporte"
+                        onChange={(e) => { setTipoReporte(e.target.value); setFieldErrors((f) => ({ ...f, tipoReporte: undefined })); }}
+                        className={`w-full p-3 border rounded-lg focus:border-yellow-500 focus:outline-none border-gray-300 ${tipoReporte ? '' : 'text-gray-500'}`}
+                        style={bordeError('tipoReporte')}
+                      >
+                        <option value="" disabled>
+                          {tiposReporte === null && !errorTiposReporte ? 'Cargando...' : 'Qué síntoma tiene el equipo'}
+                        </option>
+                        {(tiposReporte ?? []).map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                      {errorTiposReporte && <p className="mt-1 text-sm font-medium" style={{ color: '#dc2626', marginBottom: 0 }}>{errorTiposReporte}</p>}
+                      {errorCampo('tipoReporte')}
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="falla-electrico">Falla del equipo *</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="falla-electrico">Descripción de la falla *</label>
                       <textarea
                         id="falla-electrico"
                         value={descripcionFalla}
                         data-testid="falla-electrico"
                         placeholder="Qué le pasa al equipo"
+                        maxLength={1000}
                         onChange={(e) => { setDescripcionFalla(e.target.value); setFieldErrors((f) => ({ ...f, descripcion: undefined })); }}
                         className="w-full rounded-lg border border-gray-300"
                         style={{ minHeight: 80, ...bordeError('descripcion') }}
@@ -1293,9 +1392,10 @@ const checklistReqSeqRef = useRef(0);
                   </div>
                 </div>
 
-                <div className="space-y-2" data-testid="componentes-falla">
+                {/* Equipos eléctricos: sin componentes de la foto (el diagnóstico lo hace el taller con el catálogo de fallas) */}
+                <div className="space-y-2" data-testid="componentes-falla" style={esElectrico ? { display: 'none' } : undefined}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="block text-sm font-medium text-gray-700">{esElectrico ? 'Componentes con falla (opcional)' : 'Componentes con falla *'}</label>
+                    <label className="block text-sm font-medium text-gray-700">Componentes con falla *</label>
                     <Button
                       type="button"
                       variant="outline"
@@ -1447,9 +1547,7 @@ const checklistReqSeqRef = useRef(0);
                     </div>
                   ) : (
                     <p className="text-sm text-gray-500 italic">
-                      {esElectrico
-                        ? 'Opcional: este equipo no tiene componentes en la foto; basta con describir la falla.'
-                        : vehiculoSeleccionado || codigoVehiculo.trim()
+                      {vehiculoSeleccionado || codigoVehiculo.trim()
                         ? 'No hay componentes ni checklist configurados para este tipo de vehículo.'
                         : 'Selecciona el vehículo para ver sus componentes.'}
                     </p>

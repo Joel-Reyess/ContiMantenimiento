@@ -88,7 +88,41 @@ export function IndicadoresProveedores() {
           {datos.empresas.length === 0 ? (
             <p className="text-sm text-continental-gray-1">No hay empresas proveedoras registradas.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Tableta y celular: una tarjeta por empresa (la tabla de 10 columnas no cabe y había que desplazarla de lado) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:hidden" style={{ gap: 12 }} data-testid="tarjetas-indicadores-proveedores">
+              {datos.empresas.map((e) => (
+                <div key={e.empresaId} className="rounded-xl border border-continental-gray-3/60 min-w-0" style={{ padding: 12 }} data-testid={`indicador-tarjeta-${e.empresaId}`}>
+                  <div className="flex flex-wrap items-center justify-between" style={{ gap: 8, marginBottom: 8 }}>
+                    <span className="flex items-center font-semibold text-continental-black min-w-0" style={{ gap: 6 }}>
+                      <Building2 className="h-4 w-4 flex-shrink-0" />
+                      <span className="break-words">{e.empresa}</span>
+                    </span>
+                    <span className="flex items-center text-sm" style={{ gap: 6 }} title={e.motivo}>
+                      <Punto color={colorDisponibilidad(e.disponibilidad)} />{e.disponibilidad}
+                    </span>
+                  </div>
+                  <dl className="grid grid-cols-2 text-sm" style={{ gap: '6px 12px' }}>
+                    {([
+                      ['Activas', <span key="a" className="inline-flex items-center" style={{ gap: 6 }}><Punto color={COLOR_SEMAFORO[e.semaforoCapacidad]} />{e.activas} de {e.capacidad}</span>],
+                      ['Atendidas', e.ordenesAtendidas],
+                      ['Concluidas', e.reparacionesConcluidas],
+                      ['Pendientes', e.reparacionesPendientes],
+                      ['Asignado', e.tienePresupuesto ? moneda(e.asignado) : '—'],
+                      ['Utilizado', moneda(e.utilizado)],
+                      ['Saldo', <span key="s" className="font-semibold" style={{ color: colorFinanciero(e.estadoFinanciero) }}>{e.tienePresupuesto ? moneda(e.saldo) : 'Sin presupuesto'}</span>],
+                      ['Costo promedio', moneda(e.costoPromedio)],
+                    ] as [string, React.ReactNode][]).map(([etiqueta, valor]) => (
+                      <div key={etiqueta} className="flex flex-col min-w-0">
+                        <dt className="text-xs uppercase text-continental-gray-1">{etiqueta}</dt>
+                        <dd className="text-continental-black">{valor}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ))}
+            </div>
+            <div className="hidden xl:block overflow-x-auto">
               <table className="min-w-full text-sm" data-testid="tabla-indicadores-proveedores">
                 <thead>
                   <tr className="text-left text-xs uppercase text-continental-gray-1">
@@ -123,6 +157,7 @@ export function IndicadoresProveedores() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
           {datos.empresas.some((e) => e.gastoPorTipo.length > 0) && (

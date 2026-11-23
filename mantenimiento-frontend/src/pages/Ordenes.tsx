@@ -203,6 +203,8 @@ export function OrdenesPage() {
   const [materialesAlTerminar, setMaterialesAlTerminar] = useState<MaterialOrden[] | null>(null);
   // Sube con cada acción del flujo para que la tarjeta de materiales se recargue (p. ej. al aceptar la orden)
   const [versionFlujo, setVersionFlujo] = useState(0);
+  // "Electrico" en órdenes del flujo de equipos eléctricos (no llevan el checklist de contenedores)
+  const [flujoOrden, setFlujoOrden] = useState<string | undefined>();
   const [reporteDetalle, setReporteDetalle] = useState<ReporteFalla | null>(null);
   const [loadingChecklist, setLoadingChecklist] = useState(false);
   const [uploadingItemMap, setUploadingItemMap] = useState<Record<number, boolean>>({});
@@ -952,6 +954,7 @@ export function OrdenesPage() {
             onCambio={() => { setVersionFlujo((v) => v + 1); void loadOrdenes(); }}
             version={`${detalle.estado}-${detalle.tecnicoAsignadoId ?? ''}`}
             bloqueoTerminar={bloqueoTerminar}
+            onFlujo={(f) => setFlujoOrden(f)}
           />
         </Card>
 
@@ -1040,6 +1043,8 @@ export function OrdenesPage() {
 
           {/* En solo lectura se ven las respuestas y fotos, pero no se pueden cambiar. PDF 06-nov: el avance se guarda
               solo (sin "Guardar checklist") y solo se captura con la reparación iniciada */}
+          {/* Equipos eléctricos: su diagnóstico (catálogo de fallas) y su checklist preventivo están en el seguimiento */}
+          {flujoOrden !== 'Electrico' && (
           <fieldset disabled={!puedeTrabajarOrden || !enReparacion} className="min-w-0 space-y-2" data-testid="checklist-orden">
             <div className="flex items-center justify-between">
               <p className="font-semibold text-continental-black">Checklist</p>
@@ -1350,6 +1355,7 @@ export function OrdenesPage() {
               </div>
             )}
           </fieldset>
+          )}
 
           {(() => {
             // Componentes con falla marcados sobre la foto del carro al crear el reporte.

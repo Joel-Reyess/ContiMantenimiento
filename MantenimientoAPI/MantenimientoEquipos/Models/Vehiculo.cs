@@ -44,6 +44,8 @@ public class Vehiculo
     public decimal? Horometro { get; set; }
     /// <summary>Horómetro con el que se completó el último preventivo (el conteo de horas se reinicia)</summary>
     public decimal? HorometroUltimoPreventivo { get; set; }
+    /// <summary>Equipos eléctricos: fecha del último preventivo completado (o la de la carga inicial por Excel)</summary>
+    public DateTime? FechaUltimoPreventivo { get; set; }
     /// <summary>Último recordatorio de preventivo enviado (para no repetirlo): Ventana, 3Dias, 1Dia, Vencido</summary>
     public DateTime? UltimoAvisoPreventivo { get; set; }
     [MaxLength(20)]

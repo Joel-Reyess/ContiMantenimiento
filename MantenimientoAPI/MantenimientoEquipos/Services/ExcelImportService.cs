@@ -20,12 +20,13 @@ public class ExcelImportService
 {
     public const int MaxFilas = 10000;
     private const int MaxErroresDevueltos = 500;
-    public static readonly string[] Entidades = { "vehiculos", "inventario", "areas", "prefijos", "usuarios" };
+    public static readonly string[] Entidades = { "vehiculos", "equipos-electricos", "inventario", "areas", "prefijos", "usuarios" };
 
     /// <summary>Entidad con la que cada importación queda en la bitácora</summary>
     private static readonly Dictionary<string, string> EntidadBitacora = new()
     {
         ["vehiculos"] = "Vehiculo",
+        ["equipos-electricos"] = "Vehiculo",
         ["inventario"] = "Consumible",
         ["areas"] = "Area",
         ["prefijos"] = "Prefijo",
@@ -35,6 +36,9 @@ public class ExcelImportService
     // Encabezados de la plantilla. Al leer se ignoran mayúsculas, acentos y el "*" de obligatorio,
     // así que también se puede importar un archivo generado con "Exportar".
     private static readonly string[] ColumnasVehiculos = { "Código *", "Tipo", "Área", "Marca", "Modelo", "Número de serie", "Año", "Número económico", "Notas" };
+    // Plantilla propia de los equipos eléctricos (versión final 22-nov): fecha del último preventivo y horómetro opcionales
+    private static readonly string[] ColumnasEquiposElectricos =
+        { "Código *", "Tipo", "Número económico *", "Modelo *", "Número de serie *", "Área *", "Marca", "Año", "Fecha del último preventivo", "Horómetro", "Notas" };
     private static readonly string[] ColumnasInventario =
         { "Código *", "Nombre *", "Categoría", "Unidad", "Stock actual", "Stock mínimo", "Stock máximo", "Costo unitario" };
     // Sin columna Activa/Activo: "Desactivar" solo existe para usuarios (requerimiento 14.2 y estandarización de
@@ -106,9 +110,9 @@ public class ExcelImportService
                 "• Las columnas que no reconozca el sistema (por ejemplo \"Prefijo\") se ignoran.",
                 "• Marca, Modelo, Número de serie, Año y Notas son opcionales. Marca, Modelo, Número de serie y Año aplican a Tuggers y Montacargas.",
                 "• Año: número de 4 dígitos (por ejemplo 2021).",
-                "• EQUIPOS ELÉCTRICOS (tipos con flujo \"Equipo eléctrico\": montacargas, tuggers, traspaletas): Marca, Modelo, Número de serie,",
-                "  Año, Número económico y Área son OBLIGATORIOS; el Número de serie y el Número económico no se pueden repetir.",
-                "  El horómetro no se captura aquí: se registra al reportar una falla o al iniciar un preventivo.",
+                "• EQUIPOS ELÉCTRICOS (montacargas, tuggers, traspaletas): usa mejor su plantilla propia (Equipos eléctricos → Importar),",
+                "  que además trae la fecha del último preventivo y el horómetro. Si los cargas aquí: Modelo, Número de serie,",
+                "  Número económico y Área son OBLIGATORIOS y el Número de serie y el Número económico no se pueden repetir.",
                 "",
                 "Si el Código YA EXISTE, el vehículo se ACTUALIZA con los datos que escribas; las celdas vacías no cambian nada.",
                 "Si el Código NO existe, se da de alta.",
@@ -118,6 +122,41 @@ public class ExcelImportService
                 $"Máximo {MaxFilas:N0} filas por archivo.",
                 "",
                 "También puedes usar un archivo generado con \"Exportar Excel\": se leen las columnas Código, Tipo, Área, Marca, Modelo, Número de serie, Año, Número económico y Notas y se ignoran las demás."
+            });
+        }
+        else if (entidad == "equipos-electricos")
+        {
+            // Número económico y número de serie como texto (ceros a la izquierda); fecha con formato de fecha
+            var ws = HojaPlantilla(wb, ExcelExportService.Hojas["equipos-electricos"], ColumnasEquiposElectricos, 3, 5);
+            ws.Column(9).Style.DateFormat.Format = "dd/mm/yyyy";
+            var tiposElectricos = await _db.TiposVehiculo.AsNoTracking()
+                .Where(t => t.Activo && t.FlujoMantenimiento == EquiposElectricosService.Electrico).OrderBy(t => t.Nombre).Select(t => t.Nombre).ToListAsync();
+            ListaDesplegable(wb, ws, 2, "Tipos", tiposElectricos);
+            ListaDesplegable(wb, ws, 6, "Áreas", await NombresAreasActivasAsync());
+
+            Instrucciones(wb, new[]
+            {
+                "Plantilla de importación de EQUIPOS ELÉCTRICOS (montacargas, tuggers y traspaletas)",
+                "",
+                "• Una fila por equipo, a partir de la fila 2. No cambies los encabezados.",
+                "• Código (obligatorio): identificador del equipo. Su PREFIJO define el tipo de vehículo y el tipo define el flujo.",
+                "• Tipo (opcional): solo si el código no tiene un prefijo configurado; debe ser un tipo con flujo \"Equipo eléctrico\".",
+                "• Número económico, Modelo, Número de serie y Área son OBLIGATORIOS.",
+                "  El Número económico y el Número de serie no se pueden repetir (ni en el archivo ni con otros equipos).",
+                "• Marca y Año son opcionales. Año: número de 4 dígitos (por ejemplo 2021).",
+                "• Fecha del último preventivo (opcional, dd/mm/aaaa): el próximo preventivo se programa con esa fecha + la periodicidad",
+                "  del tipo (por ejemplo 30 días). Así no se programan todos los equipos el mismo día.",
+                "  Sin esta fecha, el primer preventivo de un equipo nuevo = fecha de alta + periodicidad (el Administrador puede ajustarla).",
+                "• Horómetro (opcional, horas): lectura inicial, solo informativa. El técnico la actualiza en cada mantenimiento.",
+                "",
+                "Si el Código YA EXISTE, el equipo se ACTUALIZA con los datos que escribas; las celdas vacías no cambian nada.",
+                "Si el Código NO existe, se da de alta.",
+                "",
+                "Antes de importar, el sistema valida todo el archivo y muestra los errores por fila.",
+                "Si hay al menos un error no se guarda nada; corrige y vuelve a intentar.",
+                $"Máximo {MaxFilas:N0} filas por archivo.",
+                "",
+                "También puedes usar un archivo generado con \"Exportar\" desde Equipos eléctricos: tiene las mismas columnas."
             });
         }
         else if (entidad == "inventario")
@@ -304,6 +343,7 @@ public class ExcelImportService
         return entidad switch
         {
             "vehiculos" => await ImportarVehiculosAsync(tabla, resultado, imp),
+            "equipos-electricos" => await ImportarVehiculosAsync(tabla, resultado, imp, soloElectricos: true),
             "inventario" => await ImportarInventarioAsync(tabla, resultado, imp),
             "areas" => await ImportarAreasAsync(tabla, resultado, imp),
             "prefijos" => await ImportarPrefijosAsync(tabla, resultado, imp),
@@ -313,7 +353,7 @@ public class ExcelImportService
     }
 
     /// <summary>Orden de la importación masiva: primero lo que otros usan (áreas y prefijos antes que vehículos y usuarios)</summary>
-    public static readonly string[] OrdenImportacionTodo = { "areas", "prefijos", "usuarios", "vehiculos", "inventario" };
+    public static readonly string[] OrdenImportacionTodo = { "areas", "prefijos", "usuarios", "vehiculos", "equipos-electricos", "inventario" };
 
     /// <summary>
     /// Importación masiva (Configuración): el archivo de "Exportar todo" (Excel o .zip de CSV), una hoja por módulo.
@@ -371,7 +411,8 @@ public class ExcelImportService
         return resultado;
     }
 
-    private async Task<ExcelImportResultDto> ImportarVehiculosAsync(TablaExcel tabla, ExcelImportResultDto resultado, Importacion imp)
+    /// <param name="soloElectricos">Plantilla de equipos eléctricos: toda fila debe ser de un tipo con flujo eléctrico</param>
+    private async Task<ExcelImportResultDto> ImportarVehiculosAsync(TablaExcel tabla, ExcelImportResultDto resultado, Importacion imp, bool soloElectricos = false)
     {
         var userId = imp.UsuarioId;
         tabla.Requerir("Código");
@@ -408,6 +449,8 @@ public class ExcelImportService
             var (anioValor, anioError) = fila.Decimal("Año");
             var numeroEconomico = fila.Texto("Número económico")?.ToUpperInvariant();
             var notas = fila.Texto("Notas");
+            var (fechaUltimo, fechaError) = fila.Fecha("Fecha del último preventivo");
+            var (horometro, horometroError) = fila.Decimal("Horómetro");
             var erroresAntes = resultado.TotalErrores;
 
             if (string.IsNullOrEmpty(codigo)) { errores.Add(fila.Numero, "Código", "El código es obligatorio"); continue; }
@@ -460,17 +503,34 @@ public class ExcelImportService
 
             // Equipos eléctricos: con los valores como quedarían (lo vacío conserva lo que ya tenía)
             var tipoFinal = tipo ?? existente?.Tipo;
+            var esElectrico = tipoFinal.HasValue && tiposElectricos.Contains(tipoFinal.Value);
+            if (soloElectricos && tipoFinal.HasValue && !esElectrico)
+                errores.Add(fila.Numero, "Código", "No es un equipo eléctrico (su prefijo o su tipo es de contenedores): usa la plantilla de Flota");
+            if (fechaError != null) errores.Add(fila.Numero, "Fecha del último preventivo", fechaError);
+            else if (fechaUltimo.HasValue)
+            {
+                if (!esElectrico) errores.Add(fila.Numero, "Fecha del último preventivo", "Solo aplica a equipos eléctricos");
+                else if (fechaUltimo.Value.Date > Utils.HoraLocal.Ahora.Date) errores.Add(fila.Numero, "Fecha del último preventivo", "No puede ser una fecha futura");
+                else if (fechaUltimo.Value.Year < 2000) errores.Add(fila.Numero, "Fecha del último preventivo", "Fecha no válida");
+            }
+            if (horometroError != null) errores.Add(fila.Numero, "Horómetro", horometroError);
+            else if (horometro.HasValue)
+            {
+                if (!esElectrico) errores.Add(fila.Numero, "Horómetro", "Solo aplica a equipos eléctricos");
+                else if (horometro < 0 || horometro > 999999) errores.Add(fila.Numero, "Horómetro", "Debe ser un número de horas entre 0 y 999,999");
+                else if (existente?.Horometro is { } hPrevio && horometro < hPrevio)
+                    errores.Add(fila.Numero, "Horómetro", $"No puede ser menor al último registrado ({hPrevio:0.#} h)");
+            }
             // Un equipo que ya era eléctrico y se registró sin sus datos no bloquea el archivo (se completan desde Flota);
             // altas y cambios a un tipo eléctrico sí los exigen
             var legado = existente != null && tiposElectricos.Contains(existente.Tipo) && !VehiculoService.DatosElectricosCompletos(
                 existente.Marca, existente.Modelo, existente.NumeroSerie, existente.Anio, existente.NumeroEconomico, existente.AreaId);
             if (tipoFinal.HasValue && tiposElectricos.Contains(tipoFinal.Value) && !legado)
             {
+                // Versión final (22-nov): marca y año son opcionales
                 var faltan = new List<string>();
-                if (string.IsNullOrEmpty(marca ?? existente?.Marca)) faltan.Add("Marca");
                 if (string.IsNullOrEmpty(modelo ?? existente?.Modelo)) faltan.Add("Modelo");
                 if (string.IsNullOrEmpty(numeroSerie ?? existente?.NumeroSerie)) faltan.Add("Número de serie");
-                if ((anio ?? existente?.Anio) == null && anioError == null) faltan.Add("Año");
                 if (string.IsNullOrEmpty(numeroEconomico ?? existente?.NumeroEconomico)) faltan.Add("Número económico");
                 if ((areaId ?? existente?.AreaId) == null && string.IsNullOrEmpty(areaTexto)) faltan.Add("Área");
                 foreach (var f in faltan)
@@ -495,6 +555,11 @@ public class ExcelImportService
 
             if (resultado.TotalErrores > erroresAntes) continue;
 
+            // Próximo preventivo: último preventivo (si lo trae el archivo) o la fecha de alta + periodicidad del tipo
+            DateTime? Proximo(TipoVehiculoEnum t, DateTime? desde) => periodicidad.TryGetValue(t, out var d)
+                ? DateTime.SpecifyKind((desde ?? Utils.HoraLocal.Ahora).Date.AddDays(d), DateTimeKind.Unspecified) : null;
+            var ultimo = fechaUltimo.HasValue ? DateTime.SpecifyKind(fechaUltimo.Value.Date, DateTimeKind.Unspecified) : (DateTime?)null;
+
             if (existente == null)
             {
                 cambios.Alta(codigo, () => _db.Vehiculos.Add(new Vehiculo
@@ -508,9 +573,10 @@ public class ExcelImportService
                     Anio = anio,
                     NumeroEconomico = numeroEconomico,
                     Notas = notas,
-                    // Primer preventivo de un equipo eléctrico: hoy + periodicidad del tipo
-                    ProximoMantenimiento = periodicidad.TryGetValue(tipo!.Value, out var dias)
-                        ? DateTime.SpecifyKind(Utils.HoraLocal.Ahora.Date.AddDays(dias), DateTimeKind.Unspecified) : null,
+                    // Primer preventivo de un equipo eléctrico: último preventivo (o hoy) + periodicidad del tipo
+                    ProximoMantenimiento = Proximo(tipo!.Value, ultimo),
+                    FechaUltimoPreventivo = ultimo,
+                    Horometro = horometro,
                     Estado = EstadoVehiculoEnum.Operativo,
                     CreatedBy = userId,
                     CreatedAt = DateTime.UtcNow
@@ -528,6 +594,14 @@ public class ExcelImportService
                     if (anio.HasValue) existente.Anio = anio;
                     if (numeroEconomico != null) existente.NumeroEconomico = numeroEconomico;
                     if (notas != null) existente.Notas = notas;
+                    if (ultimo.HasValue)
+                    {
+                        existente.FechaUltimoPreventivo = ultimo;
+                        existente.ProximoMantenimiento = Proximo(existente.Tipo, ultimo) ?? existente.ProximoMantenimiento;
+                        existente.UltimoAvisoPreventivo = null;
+                        existente.UltimoAvisoPreventivoTipo = null;
+                    }
+                    if (horometro.HasValue) existente.Horometro = horometro;
                     existente.UpdatedAt = DateTime.UtcNow;
                     existente.UpdatedBy = userId;
                 });
@@ -1112,6 +1186,24 @@ public class ExcelImportService
                 : v.ToString(CultureInfo.InvariantCulture);
             texto = texto.Trim();
             return texto.Length == 0 ? null : texto;
+        }
+
+        /// <summary>Fecha de una celda de fecha, de un número de Excel o de texto dd/mm/aaaa (también aaaa-mm-dd)</summary>
+        public (DateTime? Valor, string? Error) Fecha(string columna)
+        {
+            if (!Valores.TryGetValue(Normalizar(columna), out var v) || v.IsBlank) return (null, null);
+            if (v.IsDateTime) return (v.GetDateTime().Date, null);
+            if (v.IsNumber)
+            {
+                var n = v.GetNumber();
+                return n is > 0 and < 2958466 ? (DateTime.FromOADate(n).Date, null) : (null, $"'{n}' no es una fecha válida");
+            }
+            var texto = Texto(columna);
+            if (string.IsNullOrEmpty(texto)) return (null, null);
+            var formatos = new[] { "d/M/yyyy", "dd/MM/yyyy", "d-M-yyyy", "dd-MM-yyyy", "yyyy-MM-dd", "d/M/yy" };
+            return DateTime.TryParseExact(texto, formatos, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                ? (d.Date, null)
+                : (null, $"'{texto}' no es una fecha válida (usa dd/mm/aaaa)");
         }
 
         public (decimal? Valor, string? Error) Decimal(string columna)

@@ -39,7 +39,8 @@ public class VehiculoService
         int page = 1,
         int pageSize = 10,
         TipoVehiculoEnum? excluirTipo = null,
-        string? prefijo = null)
+        string? prefijo = null,
+        int? areaLiderElectricos = null)
     {
         // Los filtros viven en VehiculoFiltros: la exportación a Excel de "lo que estoy viendo" usa los mismos
         var query = VehiculoFiltros.Aplicar(_db,
@@ -53,7 +54,8 @@ public class VehiculoService
                 TiposPermitidos = tiposPermitidos,
                 Busqueda = busqueda,
                 ExcluirTipo = excluirTipo,
-                Prefijo = prefijo
+                Prefijo = prefijo,
+                AreaLiderElectricos = areaLiderElectricos
             });
 
         var totalItems = await query.CountAsync();
@@ -267,8 +269,8 @@ public class VehiculoService
     }
 
     /// <summary>
-    /// EQE-03: un equipo eléctrico lleva marca, modelo, número de serie, año, número económico y área (obligatorios);
-    /// número de serie y número económico no se repiten. Recibe los valores finales (lo que quedará guardado).
+    /// EQE-04 (versión final 22-nov): un equipo eléctrico lleva modelo, número de serie, número económico y área
+    /// (obligatorios; marca y año son opcionales); número de serie y número económico no se repiten. Recibe los valores finales (lo que quedará guardado).
     /// Null si todo está bien o si el tipo no es eléctrico.
     /// </summary>
     /// <param name="antes">
@@ -284,10 +286,8 @@ public class VehiculoService
             antes.NumeroSerie, antes.Anio, antes.NumeroEconomico, antes.AreaId);
         var faltan = new List<string>();
         void Revisar(bool falta, bool teniaValor, string nombre) { if (falta && (!legado || teniaValor)) faltan.Add(nombre); }
-        Revisar(Limpio(marca) == null, Limpio(antes?.Marca) != null, "marca");
         Revisar(Limpio(modelo) == null, Limpio(antes?.Modelo) != null, "modelo");
         Revisar(Limpio(serie) == null, Limpio(antes?.NumeroSerie) != null, "número de serie");
-        Revisar(anio is null or <= 0, antes?.Anio is > 0, "año");
         Revisar(Limpio(numeroEconomico) == null, Limpio(antes?.NumeroEconomico) != null, "número económico");
         Revisar(areaId is null or <= 0, antes?.AreaId is > 0, "área");
         if (faltan.Count > 0) return $"Para un equipo eléctrico captura: {string.Join(", ", faltan)}.";
@@ -307,7 +307,7 @@ public class VehiculoService
     }
 
     public static bool DatosElectricosCompletos(string? marca, string? modelo, string? serie, int? anio, string? numeroEconomico, int? areaId) =>
-        Limpio(marca) != null && Limpio(modelo) != null && Limpio(serie) != null && anio is > 0 && Limpio(numeroEconomico) != null && areaId is > 0;
+        Limpio(modelo) != null && Limpio(serie) != null && Limpio(numeroEconomico) != null && areaId is > 0;
 
     /// <summary>Marca, Modelo, Número de serie y Año (datos del equipo de Tuggers y Montacargas). Null si todo está bien.</summary>
     public static string? ValidarDatosEquipo(string? marca, string? modelo, string? numeroSerie, int? anio)

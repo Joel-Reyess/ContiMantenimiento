@@ -5,9 +5,10 @@ using MantenimientoEquipos.Models.Enums;
 namespace MantenimientoEquipos.Services;
 
 /// <summary>
-/// Notificaciones del flujo de equipos eléctricos (EQE-11), con el formato del documento:
+/// Notificaciones del flujo de equipos eléctricos (versión final 22-nov, EQE-14), con el formato del documento:
 /// "El equipo [Tipo de vehículo] [Número económico] …". Destinatarios: los técnicos del proveedor eléctrico, el Líder
-/// (el que reportó, o los asignados al tipo, o todos) y el Administrador. A quien hace la acción no se le avisa.
+/// del área del equipo (si el área no tiene Líderes: el que reportó, los asignados al tipo o todos) y el Administrador.
+/// A quien hace la acción no se le avisa (salvo la confirmación del reporte y el aviso de saldo insuficiente).
 /// </summary>
 public class ElectricoAvisos
 {
@@ -22,7 +23,7 @@ public class ElectricoAvisos
         _logger = logger;
     }
 
-    public record Equipo(int VehiculoId, string Nombre, TipoVehiculoEnum Tipo, int? OrdenId, string? Folio, int? TecnicoId, int? ReportoId, int? EmpresaId);
+    public record Equipo(int VehiculoId, string Nombre, TipoVehiculoEnum Tipo, int? OrdenId, string? Folio, int? TecnicoId, int? ReportoId, int? EmpresaId, int? AreaId);
 
     private async Task SeguroAsync(string evento, Func<Task> aviso)
     {
@@ -39,22 +40,22 @@ public class ElectricoAvisos
             .Where(x => x.Id == ordenId)
             .Select(x => new
             {
-                x.VehiculoId, x.Vehiculo.Codigo, x.Vehiculo.NumeroEconomico, x.Vehiculo.Tipo, x.Id, x.Folio, x.TecnicoAsignadoId, x.EmpresaId,
+                x.VehiculoId, x.Vehiculo.Codigo, x.Vehiculo.NumeroEconomico, x.Vehiculo.Tipo, x.Vehiculo.AreaId, x.Id, x.Folio, x.TecnicoAsignadoId, x.EmpresaId,
                 Reporto = x.ReporteFalla != null ? (int?)x.ReporteFalla.ReportadoPorId : null,
                 TipoNombre = _db.TiposVehiculo.Where(t => t.Id == (int)x.Vehiculo.Tipo).Select(t => t.Nombre).FirstOrDefault()
             })
             .FirstOrDefaultAsync();
         return o == null ? null
-            : new Equipo(o.VehiculoId, Nombre(o.TipoNombre, o.NumeroEconomico, o.Codigo), o.Tipo, o.Id, o.Folio, o.TecnicoAsignadoId, o.Reporto, o.EmpresaId);
+            : new Equipo(o.VehiculoId, Nombre(o.TipoNombre, o.NumeroEconomico, o.Codigo), o.Tipo, o.Id, o.Folio, o.TecnicoAsignadoId, o.Reporto, o.EmpresaId, o.AreaId);
     }
 
     public async Task<Equipo?> DeVehiculoAsync(int vehiculoId)
     {
         var v = await _db.Vehiculos.AsNoTracking()
             .Where(x => x.Id == vehiculoId)
-            .Select(x => new { x.Id, x.Codigo, x.NumeroEconomico, x.Tipo, TipoNombre = _db.TiposVehiculo.Where(t => t.Id == (int)x.Tipo).Select(t => t.Nombre).FirstOrDefault() })
+            .Select(x => new { x.Id, x.Codigo, x.NumeroEconomico, x.Tipo, x.AreaId, TipoNombre = _db.TiposVehiculo.Where(t => t.Id == (int)x.Tipo).Select(t => t.Nombre).FirstOrDefault() })
             .FirstOrDefaultAsync();
-        return v == null ? null : new Equipo(v.Id, Nombre(v.TipoNombre, v.NumeroEconomico, v.Codigo), v.Tipo, null, null, null, null, null);
+        return v == null ? null : new Equipo(v.Id, Nombre(v.TipoNombre, v.NumeroEconomico, v.Codigo), v.Tipo, null, null, null, null, null, v.AreaId);
     }
 
     private Task<List<int>> ConRol(params string[] roles) => _db.Users
@@ -73,9 +74,16 @@ public class ElectricoAvisos
             .Select(u => u.Id).ToListAsync();
     }
 
-    /// <summary>El Líder que reportó; si no fue un Líder, los asignados al tipo o todos los Líderes</summary>
+    /// <summary>Los Líderes del área vigente del equipo; si el área no tiene Líderes: el que reportó, los asignados al tipo o todos</summary>
     private async Task<List<int>> LideresAsync(Equipo e)
     {
+        if (e.AreaId.HasValue)
+        {
+            var delArea = await _db.Users
+                .Where(u => u.AreaId == e.AreaId && u.Status == UserStatusEnum.Activo && u.Roles.Any(r => r.Nombre == "Lider"))
+                .Select(u => u.Id).ToListAsync();
+            if (delArea.Count > 0) return delArea;
+        }
         if (e.ReportoId.HasValue && await _db.Users.AnyAsync(u => u.Id == e.ReportoId && u.Roles.Any(r => r.Nombre == "Lider")))
             return new List<int> { e.ReportoId.Value };
         var asignados = await _db.LiderTipoVehiculoAsignaciones
@@ -104,7 +112,7 @@ public class ElectricoAvisos
         // Confirmación al Líder que reportó (a él sí, aunque sea quien hizo la acción)
         if (e.ReportoId.HasValue && await _db.Users.AnyAsync(u => u.Id == e.ReportoId && u.Roles.Any(r => r.Nombre == "Lider")))
             await EnviarAsync(new[] { e.ReportoId.Value }, null, "Reporte registrado",
-                $"Se registró el reporte del equipo {e.Nombre}; quedará fuera de servicio al ingresar al taller.", e);
+                $"Se registró el reporte del equipo {e.Nombre}; queda fuera de servicio desde este momento y no debe operarse.", e);
     });
 
     public Task OrdenAceptadaAsync(int ordenId, string tecnico, int? actor) => SeguroAsync("orden eléctrica aceptada", async () =>
@@ -134,19 +142,18 @@ public class ElectricoAvisos
     public Task EnAreaAsync(int ordenId, int? actor) => SeguroAsync("equipo en el área", async () =>
     {
         var e = await DeOrdenAsync(ordenId); if (e == null) return;
-        await EnviarAsync(await LideresAsync(e), actor, "Aprobación de entrega pendiente",
-            $"El equipo {e.Nombre} está en su área; se requiere su aprobación de entrega en el sistema.", e);
+        await EnviarAsync(await LideresAsync(e), actor, "Firma de entrega pendiente",
+            $"El equipo {e.Nombre} está en su área; se requiere su firma en el documento de entrega.", e);
     });
 
-    public Task EntregaAprobadaAsync(int ordenId, int? actor) => SeguroAsync("entrega aprobada", async () =>
+    public Task EquipoLiberadoAsync(int ordenId, int? actor) => SeguroAsync("equipo liberado", async () =>
     {
         var e = await DeOrdenAsync(ordenId); if (e == null) return;
-        var tecnico = e.TecnicoId.HasValue ? new List<int> { e.TecnicoId.Value } : new List<int>();
-        await EnviarAsync(tecnico.Concat(await AdministradoresAsync()), actor, "Entrega aprobada",
-            $"El Líder aprobó la entrega del equipo {e.Nombre}; suba el documento firmado.", e);
+        await EnviarAsync((await LideresAsync(e)).Concat(await AdministradoresAsync()), actor, "Equipo liberado",
+            $"El equipo {e.Nombre} fue liberado y está operativo nuevamente; el taller subirá el documento firmado.", e);
     });
 
-    public Task EntregaCompletadaAsync(int ordenId, bool preventivo, DateTime? proximo, int? actor) => SeguroAsync("entrega completada", async () =>
+    public Task OrdenCerradaAsync(int ordenId, bool preventivo, DateTime? proximo, int? actor) => SeguroAsync("orden cerrada", async () =>
     {
         var e = await DeOrdenAsync(ordenId); if (e == null) return;
         var destinos = (await LideresAsync(e)).Concat(await AdministradoresAsync());
@@ -154,7 +161,41 @@ public class ElectricoAvisos
             await EnviarAsync(destinos, actor, "Preventivo completado",
                 $"El equipo {e.Nombre} completó su mantenimiento y está operativo; próximo: {(proximo.HasValue ? proximo.Value.ToString("dd/MM/yyyy") : "por definir")}.", e);
         else
-            await EnviarAsync(destinos, actor, "Equipo operativo", $"El equipo {e.Nombre} está operativo nuevamente.", e);
+            await EnviarAsync(destinos, actor, "Orden cerrada",
+                $"La orden {e.Folio} del equipo {e.Nombre} quedó cerrada con el documento firmado.", e);
+    });
+
+    public Task FallaOtroAsync(int ordenId, string descripcion, int? actor) => SeguroAsync("falla «Otro»", async () =>
+    {
+        var e = await DeOrdenAsync(ordenId); if (e == null) return;
+        await EnviarAsync(await AdministradoresAsync(), actor, "Falla fuera del catálogo",
+            $"El Técnico registró una falla fuera del catálogo en el equipo {e.Nombre} ({descripcion}); revísela para agregarla al catálogo.", e);
+    });
+
+    public Task ReclasificadaAsync(int ordenId, string motivo, int? actor) => SeguroAsync("preventivo reclasificado", async () =>
+    {
+        var e = await DeOrdenAsync(ordenId); if (e == null) return;
+        await EnviarAsync((await LideresAsync(e)).Concat(await AdministradoresAsync()), actor, "Preventivo reclasificado a correctivo",
+            $"El preventivo del equipo {e.Nombre} se reclasificó a correctivo: {motivo}.", e);
+    });
+
+    public Task ReasignadaAsync(int ordenId, int? anteriorId, int nuevoId, string nuevo, string motivo, int? actor) => SeguroAsync("orden reasignada", async () =>
+    {
+        var e = await DeOrdenAsync(ordenId); if (e == null) return;
+        await EnviarAsync(new[] { nuevoId }, actor, "Orden reasignada",
+            $"La orden {e.Folio} del equipo {e.Nombre} se te reasignó: {motivo}.", e);
+        if (anteriorId.HasValue)
+            await EnviarAsync(new[] { anteriorId.Value }, actor, "Orden reasignada",
+                $"La orden {e.Folio} del equipo {e.Nombre} se reasignó a {nuevo}: {motivo}.", e);
+    });
+
+    /// <summary>Sin saldo no se crea el reporte ni se inicia el preventivo: avisa a quien lo intentó y al Administrador</summary>
+    public Task SaldoInsuficienteAsync(int vehiculoId, string empresa, int? actor) => SeguroAsync("saldo insuficiente", async () =>
+    {
+        var e = await DeVehiculoAsync(vehiculoId); if (e == null) return;
+        var destinos = (await AdministradoresAsync()).Concat(actor.HasValue ? new[] { actor.Value } : Array.Empty<int>());
+        await EnviarAsync(destinos, null, "Saldo insuficiente",
+            $"No se pudo crear la orden del equipo {e.Nombre}: la empresa {empresa} no tiene saldo suficiente.", e);
     });
 
     public Task MalEstadoAsync(int ordenId, int n, int? actor) => SeguroAsync("mal estado", async () =>
@@ -175,11 +216,11 @@ public class ElectricoAvisos
 
     // ===== Recordatorios (los manda el proceso en segundo plano) =====
 
-    public Task EntregaSinAprobarAsync(int ordenId) => SeguroAsync("entrega sin aprobar", async () =>
+    public Task EntregaSinFirmaAsync(int ordenId) => SeguroAsync("entrega sin firma", async () =>
     {
         var e = await DeOrdenAsync(ordenId); if (e == null) return;
-        await EnviarAsync((await LideresAsync(e)).Concat(await AdministradoresAsync()), null, "Entrega sin aprobar",
-            $"La entrega del equipo {e.Nombre} sigue pendiente de aprobación del Líder.", e);
+        await EnviarAsync((await LideresAsync(e)).Concat(await AdministradoresAsync()), null, "Entrega sin firma",
+            $"La entrega del equipo {e.Nombre} sigue pendiente de la firma del Líder.", e);
     });
 
     public Task DocumentoPendienteAsync(int ordenId, int horas) => SeguroAsync("documento pendiente", async () =>
@@ -187,7 +228,7 @@ public class ElectricoAvisos
         var e = await DeOrdenAsync(ordenId); if (e == null) return;
         var tecnico = e.TecnicoId.HasValue ? new List<int> { e.TecnicoId.Value } : new List<int>();
         await EnviarAsync(tecnico.Concat(await AdministradoresAsync()), null, "Falta el documento firmado",
-            $"El equipo {e.Nombre} tiene la entrega aprobada y falta subir el documento firmado (más de {horas} horas).", e);
+            $"El equipo {e.Nombre} fue liberado y falta subir el documento firmado (más de {horas} horas).", e);
     });
 
     /// <summary>Recordatorio de preventivo: Ventana (7 días antes), 3Dias, 1Dia o Vencido (cada 3 días)</summary>
@@ -215,7 +256,7 @@ public class ElectricoAvisos
                 break;
             case "Vencido":
                 await EnviarAsync(tecnicos.Concat(await LideresAsync(e)).Concat(await AdministradoresAsync()), null, "Preventivo vencido",
-                    $"El preventivo del equipo {e.Nombre} está vencido.", e);
+                    $"El preventivo del equipo {e.Nombre} está vencido; se repite cada 3 días.", e);
                 break;
         }
     });

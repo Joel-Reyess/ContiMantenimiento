@@ -19,6 +19,7 @@ public class ExcelExportService
     public static readonly IReadOnlyDictionary<string, string> Hojas = new Dictionary<string, string>
     {
         ["vehiculos"] = "Vehículos",
+        ["equipos-electricos"] = "Equipos eléctricos",
         ["inventario"] = "Inventario",
         ["movimientos-inventario"] = "Movimientos inventario",
         ["reportes"] = "Reportes de falla",
@@ -93,6 +94,8 @@ public class ExcelExportService
 
         switch (entidad)
         {
+            case "equipos-electricos":
+                return await EscribirEquiposElectricosAsync(wb, hoja);
             case "vehiculos":
             {
                 var query = _db.Vehiculos.AsNoTracking();
@@ -300,6 +303,35 @@ public class ExcelExportService
             v => new object?[] { v.Codigo, tipos.GetValueOrDefault((int)v.Tipo, v.Tipo.ToString()), v.Area, Humanizar(v.Estado),
                     Humanizar(v.Ubicacion), v.Marca, v.Modelo, v.NumeroSerie, v.Anio, v.NumeroEconomico, v.UltimoMantenimiento,
                     v.ProximoMantenimiento, v.Reportes, v.Fotos, v.Notas, v.CreatedAt, v.Activo });
+    }
+
+    /// <summary>
+    /// Plantilla propia de los equipos eléctricos (versión final 22-nov): mismas columnas que su plantilla de
+    /// importación, con la fecha del último preventivo y el horómetro (informativo), para poder volver a importarla.
+    /// </summary>
+    private async Task<int> EscribirEquiposElectricosAsync(XLWorkbook wb, string hoja)
+    {
+        var tipos = await NombresTiposAsync();
+        var electricos = await _db.TiposVehiculo.AsNoTracking().Where(t => t.FlujoMantenimiento == EquiposElectricosService.Electrico).Select(t => t.Id).ToListAsync();
+        var filas = await _db.Vehiculos.AsNoTracking()
+            .Where(v => electricos.Contains((int)v.Tipo))
+            .OrderBy(v => v.Codigo)
+            .Select(v => new
+            {
+                v.Codigo, v.Tipo, v.NumeroEconomico, v.Modelo, v.NumeroSerie, Area = v.Area != null ? v.Area.Nombre : null, v.Marca, v.Anio,
+                UltimoPorOrden = _db.OrdenesTrabajo.Where(o => o.VehiculoId == v.Id && o.Flujo == EquiposElectricosService.Electrico
+                        && o.TipoMantenimiento == "Preventivo" && o.FechaValidacion != null).Max(o => o.FechaValidacion),
+                v.FechaUltimoPreventivo, v.Horometro, v.ProximoMantenimiento, v.Notas
+            })
+            .ToListAsync();
+        return EscribirHoja(wb, hoja, filas,
+            new[] { "Código", "Tipo", "Número económico", "Modelo", "Número de serie", "Área", "Marca", "Año",
+                    "Fecha del último preventivo", "Horómetro", "Próximo preventivo", "Notas" },
+            v => new object?[] { v.Codigo, tipos.GetValueOrDefault((int)v.Tipo, v.Tipo.ToString()), v.NumeroEconomico, v.Modelo, v.NumeroSerie,
+                    v.Area, v.Marca, v.Anio,
+                    v.UltimoPorOrden.HasValue && (v.FechaUltimoPreventivo == null || HoraLocal.DeUtc(v.UltimoPorOrden.Value).Date > v.FechaUltimoPreventivo)
+                        ? HoraLocal.DeUtc(v.UltimoPorOrden.Value).Date : v.FechaUltimoPreventivo,
+                    v.Horometro, v.ProximoMantenimiento, v.Notas });
     }
 
     /// <summary>

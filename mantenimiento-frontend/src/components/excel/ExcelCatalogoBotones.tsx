@@ -6,15 +6,15 @@ import { ExcelImportModal } from './ExcelImportModal';
 import { BotonExportar } from './BotonExportar';
 
 interface ExcelCatalogoBotonesProps {
-  entidad: Extract<EntidadImportable, 'areas' | 'prefijos' | 'usuarios'>;
-  /** En plural y minúsculas, para los mensajes: "áreas", "prefijos", "usuarios" */
+  entidad: Extract<EntidadImportable, 'areas' | 'prefijos' | 'usuarios' | 'equipos-electricos'>;
+  /** En plural y minúsculas, para los mensajes: "áreas", "prefijos", "usuarios", "equipos eléctricos" */
   titulo: string;
   /** Para recargar la lista después de importar */
   onImportado: (resultado: ExcelImportResult) => void;
 }
 
 /**
- * "Exportar" (Excel o CSV) e "Importar" de un catálogo (áreas, prefijos, usuarios).
+ * "Exportar" (Excel o CSV) e "Importar" de un catálogo (áreas, prefijos, usuarios, equipos eléctricos).
  * El archivo exportado se puede editar y volver a importar.
  */
 export function ExcelCatalogoBotones({ entidad, titulo, onImportado }: ExcelCatalogoBotonesProps) {

@@ -56,14 +56,15 @@ const FORM_VACIO: CrearVehiculoForm = {
   areaId: ''
 };
 
-/** Año de 4 dígitos entre 1950 y el próximo año (igual que el backend); en equipos eléctricos todo es obligatorio */
+/**
+ * Año de 4 dígitos entre 1950 y el próximo año (igual que el backend). Equipos eléctricos (versión final 22-nov):
+ * modelo, número de serie, número económico y área obligatorios; marca y año opcionales
+ */
 function errorDatosEquipo(form: CrearVehiculoForm, electrico = false): string | null {
   if (electrico) {
     const faltan = [
-      !form.marca.trim() && 'marca',
       !form.modelo.trim() && 'modelo',
       !form.numeroSerie.trim() && 'número de serie',
-      !form.anio.trim() && 'año',
       !form.numeroEconomico.trim() && 'número económico',
       !form.areaId && 'área'
     ].filter(Boolean);
@@ -471,12 +472,12 @@ export function VehiculosPage() {
       </p>
       {esElectrico && (
         <p className="text-xs text-continental-gray-1" style={{ marginBottom: 8 }} data-testid="aviso-equipo-electrico">
-          Equipo eléctrico: marca, modelo, número de serie, año, número económico y área son obligatorios. Serie y número económico no se repiten.
+          Equipo eléctrico: modelo, número de serie, número económico y área son obligatorios (marca y año, opcionales). Serie y número económico no se repiten. El horómetro no se captura aquí: lo registra el técnico en cada mantenimiento.
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Input
-          label={`Marca${obligatorio}`}
+          label="Marca"
           placeholder="Ej. Toyota"
           value={form.marca}
           maxLength={100}
@@ -497,7 +498,7 @@ export function VehiculosPage() {
           onChange={(e) => setForm((prev) => ({ ...prev, numeroSerie: e.target.value }))}
         />
         <Input
-          label={`Año${obligatorio}`}
+          label="Año"
           placeholder={`Ej. ${new Date().getFullYear()}`}
           inputMode="numeric"
           maxLength={4}

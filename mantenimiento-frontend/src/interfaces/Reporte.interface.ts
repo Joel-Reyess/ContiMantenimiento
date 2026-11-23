@@ -67,8 +67,9 @@ export interface ReporteFallaCreateRequest {
   checklistItemIds?: number[];
   checklistItems?: { id: number; cantidad?: number }[];
   imageFaults?: ReportImageFaultCreateRequest[];
-  /** Horómetro actual: obligatorio en equipos eléctricos */
-  horometro?: number;
+  /** Equipos eléctricos: tipo de reporte (síntoma) del catálogo, obligatorio. El horómetro ya no se captura al
+   *  reportar: lo registra el técnico en la inspección previa (versión final 22-nov) */
+  tipoReporte?: string;
 }
 
 export interface Evidencia {

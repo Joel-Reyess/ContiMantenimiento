@@ -74,3 +74,68 @@ public class DocumentoEntrega
     public string? SubidoPorNombre { get; set; }
     public DateTime Fecha { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// Catálogo de fallas del flujo eléctrico (versión final, 22-nov): opciones administrables por lista. Lista =
+/// "TipoReporte" (síntoma al reportar), "Categoria" (Eléctricas, Mecánicas…), "Componente" (por tipo de equipo y
+/// categoría) o "TipoFalla" (Falso contacto, Corto, Daño, Desgaste). No se borran: se desactivan, para conservar el historial.
+/// </summary>
+public static class ListaCatalogo
+{
+    public const string TipoReporte = "TipoReporte";
+    public const string Categoria = "Categoria";
+    public const string Componente = "Componente";
+    public const string TipoFalla = "TipoFalla";
+}
+
+public class CatalogoFalla
+{
+    [Key]
+    public int Id { get; set; }
+    [Required, MaxLength(20)]
+    public required string Lista { get; set; }
+    /// <summary>Solo componentes: tipo de equipo al que pertenece</summary>
+    public int? TipoVehiculoId { get; set; }
+    /// <summary>Solo componentes: categoría (nombre) a la que pertenece</summary>
+    [MaxLength(60)]
+    public string? Categoria { get; set; }
+    [Required, MaxLength(150)]
+    public required string Nombre { get; set; }
+    public int Orden { get; set; }
+    public bool Activo { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Línea del diagnóstico estructurado de una orden correctiva (inspección previa): categoría, componente, tipo de
+/// falla y observación. En reparación se marca resuelta (o se explica por qué no). «Otro» = componente fuera del
+/// catálogo con descripción obligatoria; el Administrador lo revisa y puede agregarlo al catálogo.
+/// </summary>
+public class DiagnosticoFalla
+{
+    [Key]
+    public int Id { get; set; }
+    public int OrdenTrabajoId { get; set; }
+    [Required, MaxLength(60)]
+    public required string Categoria { get; set; }
+    public int? ComponenteId { get; set; }
+    [Required, MaxLength(150)]
+    public required string Componente { get; set; }
+    [Required, MaxLength(60)]
+    public required string TipoFalla { get; set; }
+    public bool EsOtro { get; set; }
+    [MaxLength(500)]
+    public string? Observacion { get; set; }
+    public bool Resuelta { get; set; }
+    public DateTime? FechaResuelta { get; set; }
+    /// <summary>Por qué no se resolvió (alternativa a marcarla resuelta para pasar a pruebas)</summary>
+    [MaxLength(500)]
+    public string? ObservacionResolucion { get; set; }
+    /// <summary>«Otro» ya revisado por el Administrador (agregado al catálogo o descartado)</summary>
+    public bool OtroRevisado { get; set; }
+    public int? RegistradaPorId { get; set; }
+    [MaxLength(150)]
+    public string? RegistradaPorNombre { get; set; }
+    public DateTime Fecha { get; set; } = DateTime.UtcNow;
+}

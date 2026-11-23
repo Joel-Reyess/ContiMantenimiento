@@ -99,6 +99,8 @@ public partial class MantenimientoDbContext : DbContext
     public virtual DbSet<ChecklistPreventivoActividad> ChecklistPreventivoActividades { get; set; }
     public virtual DbSet<PreventivoResultado> PreventivoResultados { get; set; }
     public virtual DbSet<DocumentoEntrega> DocumentosEntrega { get; set; }
+    public virtual DbSet<CatalogoFalla> CatalogoFallas { get; set; }
+    public virtual DbSet<DiagnosticoFalla> DiagnosticoFallas { get; set; }
     public virtual DbSet<RegistroPagoActividad> RegistroPagoActividades { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -739,6 +741,16 @@ public partial class MantenimientoDbContext : DbContext
         modelBuilder.Entity<DocumentoEntrega>(entity =>
         {
             entity.ToTable("DocumentosEntrega");
+            entity.HasIndex(e => e.OrdenTrabajoId);
+        });
+        modelBuilder.Entity<CatalogoFalla>(entity =>
+        {
+            entity.ToTable("CatalogoFallas");
+            entity.HasIndex(e => new { e.Lista, e.TipoVehiculoId, e.Categoria });
+        });
+        modelBuilder.Entity<DiagnosticoFalla>(entity =>
+        {
+            entity.ToTable("DiagnosticoFallas");
             entity.HasIndex(e => e.OrdenTrabajoId);
         });
         modelBuilder.Entity<Vehiculo>().Property(v => v.Horometro).HasColumnType("decimal(10,1)");

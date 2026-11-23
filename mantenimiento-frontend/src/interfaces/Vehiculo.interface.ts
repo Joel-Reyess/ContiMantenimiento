@@ -10,6 +10,8 @@ export interface Vehiculo {
   numeroSerie?: string;
   /** Número económico: obligatorio y único en equipos eléctricos */
   numeroEconomico?: string;
+  /** Equipos eléctricos: última lectura del horómetro (informativa) */
+  horometro?: number;
   anio?: number;
   estado: EstadoVehiculo;
   estadoNombre?: string;

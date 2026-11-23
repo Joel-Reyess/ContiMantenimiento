@@ -30,6 +30,7 @@ import { EmpresasProveedorasPage } from '@/pages/EmpresasProveedoras';
 import { PresupuestoEmpresasPage } from '@/pages/PresupuestoEmpresas';
 import { FormatoEntregaPage } from '@/pages/FormatoEntrega';
 import { EquiposElectricosPage } from '@/pages/EquiposElectricos';
+import { CatalogoFallasPage } from '@/pages/CatalogoFallas';
 
 function App() {
   return (
@@ -300,6 +301,16 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['SuperUsuario', 'Administrador']}>
                   <FallasImagenPage />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Catálogo de fallas de los equipos eléctricos (tipos de reporte, categorías, componentes, tipos de falla y «Otro») */}
+            <Route
+              path="catalogo-fallas"
+              element={
+                <ProtectedRoute allowedRoles={['SuperUsuario', 'Administrador']}>
+                  <CatalogoFallasPage />
                 </ProtectedRoute>
               }
             />

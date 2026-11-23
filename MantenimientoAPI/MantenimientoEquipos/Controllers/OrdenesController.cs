@@ -71,7 +71,12 @@ public class OrdenesController : ControllerBase
             }
         }
 
+        // Equipos eléctricos: el Líder con área ve los de su área aunque no tenga el tipo asignado, y solo esos
+        var electricos = HttpContext.RequestServices.GetRequiredService<EquiposElectricosService>();
+        tiposPermitidos = await electricos.TiposVisiblesLiderAsync(User.UsuarioFlujo(), tiposPermitidos);
         var ordenes = await _ordenService.GetAllAsync(estado, tecnicoId, vehiculoId, desde, hasta, tiposPermitidos, busqueda, prioridad);
+        var ocultos = await electricos.VehiculosFueraDeAreaAsync(User.UsuarioFlujo());
+        if (ocultos.Count > 0) ordenes = ordenes.Where(o => !ocultos.Contains(o.VehiculoCodigo)).ToList();
 
         // Paginación simple
         var total = ordenes.Count;

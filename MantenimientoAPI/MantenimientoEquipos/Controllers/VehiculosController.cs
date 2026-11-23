@@ -17,9 +17,11 @@ public class VehiculosController : ControllerBase
 {
     private readonly VehiculoService _vehiculoService;
     private readonly LiderTipoVehiculoAsignacionService _asignacionService;
+    private readonly EquiposElectricosService _electricos;
 
-    public VehiculosController(VehiculoService vehiculoService, LiderTipoVehiculoAsignacionService asignacionService)
+    public VehiculosController(VehiculoService vehiculoService, LiderTipoVehiculoAsignacionService asignacionService, EquiposElectricosService electricos)
     {
+        _electricos = electricos;
         _vehiculoService = vehiculoService;
         _asignacionService = asignacionService;
     }
@@ -53,7 +55,10 @@ public class VehiculosController : ControllerBase
             }
         }
 
-        var vehiculos = await _vehiculoService.GetAllAsync((TipoVehiculoEnum?)tipo, estado, areaId, ubicacion, tiposPermitidos, busqueda, page, pageSize, (TipoVehiculoEnum?)excluirTipo, prefijo);
+        // Equipos eléctricos: el Líder con área ve los de su área aunque no tenga el tipo asignado, y solo esos
+        tiposPermitidos = await _electricos.TiposVisiblesLiderAsync(User.UsuarioFlujo(), tiposPermitidos);
+        var areaLider = await _electricos.AreaLiderAsync(User.UsuarioFlujo());
+        var vehiculos = await _vehiculoService.GetAllAsync((TipoVehiculoEnum?)tipo, estado, areaId, ubicacion, tiposPermitidos, busqueda, page, pageSize, (TipoVehiculoEnum?)excluirTipo, prefijo, areaLider);
         return Ok(ApiResponse<PaginatedResponse<VehiculoListDto>>.Ok(vehiculos));
     }
 
