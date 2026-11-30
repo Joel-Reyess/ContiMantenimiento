@@ -105,7 +105,7 @@ export function IndicadoresElectricos({ ocultarSinEquipos = false }: Indicadores
 
       {datos && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="kpis-electricos">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="kpis-electricos">
             <KPICard label="Fuera de servicio" value={`${datos.fueraDeServicio} de ${datos.totalEquipos}`} variant={datos.fueraDeServicio > 0 ? 'red' : 'green'} icon={<Wrench className="h-6 w-6" />} />
             <KPICard label="Tiempo promedio fuera de servicio" value={datos.horasPromedioFueraServicio === null || datos.horasPromedioFueraServicio === undefined ? '—' : `${datos.horasPromedioFueraServicio.toLocaleString('es-MX')} h`} variant="blue" icon={<Clock className="h-6 w-6" />} />
             <KPICard label="Cumplimiento de preventivos" value={`${datos.cumplimientoPreventivos}%`} variant={datos.preventivosVencidos > 0 ? 'yellow' : 'green'} icon={<CalendarClock className="h-6 w-6" />} />
@@ -127,7 +127,7 @@ export function IndicadoresElectricos({ ocultarSinEquipos = false }: Indicadores
             </span>
           </div>
 
-          <div className="grid lg:grid-cols-2" style={{ gap: 16 }}>
+          <div className="grid grid-cols-1 lg:grid-cols-2" style={{ gap: 16 }}>
             <div className="flex flex-col" style={{ gap: 6 }}>
               <p className="text-sm font-semibold text-continental-black">Fuera de servicio por tipo y motivo</p>
               {datos.fueraPorTipo.length === 0 ? (
