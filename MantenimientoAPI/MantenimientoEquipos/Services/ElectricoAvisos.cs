@@ -214,6 +214,89 @@ public class ElectricoAvisos
             $"Se generó la orden de pago de la orden {e.Folio} del equipo {e.Nombre}.", pagoId, "RegistroPago", "/pagos");
     });
 
+    // ===== Cambios del Administrador (seguimiento 27-nov: la fecha del preventivo y cualquier otro cambio avisan) =====
+
+    /// <summary>Avisos de configuración del tipo (no de un equipo): llevan a Equipos eléctricos</summary>
+    private async Task EnviarGeneralAsync(IEnumerable<int> ids, int? actor, string titulo, string mensaje)
+    {
+        var lista = ids.Where(id => id != actor).Distinct().ToList();
+        if (lista.Count == 0) return;
+        await _notificaciones.CrearParaUsuariosAsync(lista, TipoNotificacionEnum.OrdenActualizada, titulo, mensaje, null, "EquiposElectricos", "/equipos-electricos");
+    }
+
+    /// <summary>El Administrador cambió la fecha del próximo preventivo: técnicos del proveedor eléctrico, Líder del área y Administradores</summary>
+    public Task PreventivoReprogramadoAsync(int vehiculoId, DateTime? antes, DateTime nueva, int? actor) => SeguroAsync("preventivo reprogramado", async () =>
+    {
+        var e = await DeVehiculoAsync(vehiculoId); if (e == null) return;
+        var cambio = antes.HasValue && antes.Value.Date != nueva.Date
+            ? $"pasó del {antes.Value:dd/MM/yyyy} al {nueva:dd/MM/yyyy}"
+            : $"quedó programado para el {nueva:dd/MM/yyyy}";
+        await EnviarAsync((await TecnicosAsync(null)).Concat(await LideresAsync(e)).Concat(await AdministradoresAsync()), actor, "Fecha de preventivo modificada",
+            $"El Administrador cambió la fecha del preventivo del equipo {e.Nombre}: {cambio}.", e);
+    });
+
+    /// <summary>Carga de Excel que cambió fechas de preventivo (fecha del último preventivo): un solo aviso con el total</summary>
+    public Task PreventivosImportadosAsync(IReadOnlyCollection<int> vehiculoIds, int? actor) => SeguroAsync("preventivos por Excel", async () =>
+    {
+        if (vehiculoIds.Count == 0) return;
+        if (vehiculoIds.Count == 1)
+        {
+            var e = await DeVehiculoAsync(vehiculoIds.First()); if (e == null) return;
+            var fecha = await _db.Vehiculos.Where(v => v.Id == e.VehiculoId).Select(v => v.ProximoMantenimiento).FirstOrDefaultAsync();
+            await EnviarAsync((await TecnicosAsync(null)).Concat(await LideresAsync(e)).Concat(await AdministradoresAsync()), actor, "Fecha de preventivo modificada",
+                $"El Administrador actualizó con la carga de Excel el preventivo del equipo {e.Nombre}: próximo {(fecha.HasValue ? fecha.Value.ToString("dd/MM/yyyy") : "por definir")}.", e);
+            return;
+        }
+        await EnviarGeneralAsync((await TecnicosAsync(null)).Concat(await AdministradoresAsync()), actor, "Fechas de preventivo modificadas",
+            $"El Administrador actualizó con la carga de Excel las fechas de preventivo de {vehiculoIds.Count} equipos eléctricos; revisa el calendario en Equipos eléctricos.");
+        // A cada Líder, cuántos equipos de su área cambiaron
+        var porArea = await _db.Vehiculos.Where(v => vehiculoIds.Contains(v.Id) && v.AreaId != null)
+            .GroupBy(v => v.AreaId!.Value).Select(g => new { Area = g.Key, Total = g.Count() }).ToListAsync();
+        foreach (var a in porArea)
+        {
+            var lideres = await _db.Users.Where(u => u.AreaId == a.Area && u.Status == UserStatusEnum.Activo && u.Roles.Any(r => r.Nombre == "Lider")).Select(u => u.Id).ToListAsync();
+            await EnviarGeneralAsync(lideres, actor, "Fechas de preventivo modificadas",
+                $"El Administrador actualizó con la carga de Excel las fechas de preventivo de {a.Total} equipo(s) de tu área; revisa el calendario en Equipos eléctricos.");
+        }
+    });
+
+    /// <summary>El Administrador canceló la orden: técnico responsable (o los del proveedor si nadie la había aceptado), Líder y quien reportó</summary>
+    public Task OrdenCanceladaAsync(int ordenId, string motivo, int? actor) => SeguroAsync("orden cancelada", async () =>
+    {
+        var e = await DeOrdenAsync(ordenId); if (e == null) return;
+        var tecnicos = e.TecnicoId.HasValue ? new List<int> { e.TecnicoId.Value } : await TecnicosAsync(e.EmpresaId);
+        var reporto = e.ReportoId.HasValue ? new List<int> { e.ReportoId.Value } : new List<int>();
+        await EnviarAsync(tecnicos.Concat(await LideresAsync(e)).Concat(reporto).Concat(await AdministradoresAsync()), actor, "Orden cancelada",
+            $"La orden {e.Folio} del equipo {e.Nombre} fue cancelada por el Administrador: {motivo}. El equipo regresa a operativo.", e);
+    });
+
+    /// <summary>El Administrador eliminó una orden abierta (o su reporte). Los datos se toman antes de borrarla</summary>
+    public Task OrdenEliminadaAsync(Equipo e, string? motivo, int? actor) => SeguroAsync("orden eliminada", async () =>
+    {
+        var tecnicos = e.TecnicoId.HasValue ? new List<int> { e.TecnicoId.Value } : await TecnicosAsync(e.EmpresaId);
+        var reporto = e.ReportoId.HasValue ? new List<int> { e.ReportoId.Value } : new List<int>();
+        var detalle = string.IsNullOrWhiteSpace(motivo) ? "" : $": {motivo.Trim()}";
+        // La orden ya no existe: el aviso lleva a Equipos eléctricos
+        await EnviarAsync(tecnicos.Concat(await LideresAsync(e)).Concat(reporto).Concat(await AdministradoresAsync()), actor, "Orden eliminada",
+            $"La orden {e.Folio} del equipo {e.Nombre} fue eliminada por el Administrador{detalle}.", e with { OrdenId = null });
+    });
+
+    /// <summary>El Administrador cambió el checklist preventivo de un tipo de equipo</summary>
+    public Task ChecklistActualizadoAsync(int tipoId, int? actor) => SeguroAsync("checklist actualizado", async () =>
+    {
+        var tipo = await _db.TiposVehiculo.Where(t => t.Id == tipoId).Select(t => t.Nombre).FirstOrDefaultAsync();
+        await EnviarGeneralAsync((await TecnicosAsync(null)).Concat(await AdministradoresAsync()), actor, "Checklist preventivo actualizado",
+            $"El Administrador actualizó el checklist del preventivo de {tipo ?? "un tipo de equipo"}; aplica a los preventivos que se inicien desde ahora.");
+    });
+
+    /// <summary>El Administrador cambió la periodicidad del preventivo (días u horas) de un tipo de equipo</summary>
+    public Task PeriodicidadActualizadaAsync(string tipo, int? dias, int? horas, int? actor) => SeguroAsync("periodicidad actualizada", async () =>
+    {
+        var cada = string.Join(" o ", new[] { dias is > 0 ? $"cada {dias} días" : null, horas is > 0 ? $"cada {horas:N0} horas" : null }.Where(x => x != null));
+        await EnviarGeneralAsync((await TecnicosAsync(null)).Concat(await AdministradoresAsync()), actor, "Periodicidad del preventivo modificada",
+            $"El Administrador cambió la periodicidad del preventivo de {tipo}{(cada.Length > 0 ? $": {cada}" : "")}. Aplica al calcular el siguiente preventivo de cada equipo.");
+    });
+
     // ===== Recordatorios (los manda el proceso en segundo plano) =====
 
     public Task EntregaSinFirmaAsync(int ordenId) => SeguroAsync("entrega sin firma", async () =>

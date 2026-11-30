@@ -40,10 +40,16 @@ public class MaterialesOrdenService
             return "La orden ya está DISPONIBLE: sus consumos quedan bloqueados. Cualquier ajuste se hace con un movimiento de inventario autorizado por el Gerente de Mantenimiento.";
         if (o.Estado == EstadoOrdenTrabajoEnum.Completada)
             return "La reparación ya se terminó: los materiales se descontaron del inventario.";
+        if (EsElectricaFueraDelTaller(o))
+            return "Las refacciones y consumibles se registran cuando el equipo ya está en el taller.";
         if (o.FechaAceptacion == null || !EnTaller.Contains(o.Estado))
             return "Los materiales se registran cuando el técnico acepta la orden (etapa TALLER).";
         return null;
     }
+
+    /// <summary>Equipos eléctricos (seguimiento 27-nov): refacciones e inventario hasta que el técnico confirma que el equipo está en el taller</summary>
+    private static bool EsElectricaFueraDelTaller(OrdenTrabajo o) =>
+        o.Flujo == EquiposElectricosService.Electrico && o.FechaIngresoTaller == null;
 
     public async Task<MaterialesOrdenDto> GetAsync(int ordenId, UsuarioFlujo u)
     {
@@ -81,6 +87,7 @@ public class MaterialesOrdenService
             OrdenFolio = o.Folio,
             Editable = bloqueo == null && Trabaja(o, u),
             Bloqueo = bloqueo,
+            Oculto = EsElectricaFueraDelTaller(o),
             AplicaGarantia = o.AplicaGarantia,
             Items = items,
             TotalRefacciones = items.Where(i => i.EsRefaccion).Sum(i => i.Subtotal),

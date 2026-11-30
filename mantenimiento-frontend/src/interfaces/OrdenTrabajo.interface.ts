@@ -15,6 +15,8 @@ export interface OrdenTrabajo {
   vehiculoId: number;
   vehiculoCodigo?: string;
   vehiculoTipo?: string;
+  /** OT-37: 'Contenedor' | 'Electrico' */
+  flujo?: string;
   tecnicoAsignadoId?: number;
   tecnicoNombre?: string;
   tecnicoAsignadoNombre?: string;
@@ -129,6 +131,8 @@ export interface OrdenTrabajoList {
   folio: string;
   vehiculoCodigo: string;
   vehiculoTipo?: string;
+  /** OT-37: 'Contenedor' | 'Electrico' */
+  flujo?: string;
   vehiculoUbicacion?: number;
   vehiculoUbicacionNombre?: string;
   tecnicoNombre?: string;

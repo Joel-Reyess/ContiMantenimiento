@@ -79,6 +79,8 @@ export function MaterialesOrden({ ordenId, version, soloCaptura = false }: Props
 
   if (!datos) return error && !soloCaptura ? <Card className="p-6"><p className="text-sm text-red-600">{error}</p></Card> : null;
   if (soloCaptura && !datos.editable) return null;
+  // Equipos eléctricos (seguimiento 27-nov): refacciones e inventario hasta que el equipo está en el taller
+  if (datos.oculto) return null;
 
   const excede = (p: Pendiente) => {
     const c = porId.get(p.consumibleId);

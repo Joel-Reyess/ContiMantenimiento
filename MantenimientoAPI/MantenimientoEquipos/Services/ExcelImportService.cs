@@ -78,12 +78,26 @@ public class ExcelImportService
     private readonly MantenimientoDbContext _db;
     private readonly VehiculoPrefijoConfigService _prefijoService;
     private readonly EliminacionService _bitacora;
+    private readonly ElectricoAvisos _avisosElectricos;
 
-    public ExcelImportService(MantenimientoDbContext db, VehiculoPrefijoConfigService prefijoService, EliminacionService bitacora)
+    /// <summary>Equipos eléctricos cuyo próximo preventivo cambió con la carga (se avisa después de confirmar la transacción)</summary>
+    private readonly List<int> _preventivosReprogramados = new();
+
+    public ExcelImportService(MantenimientoDbContext db, VehiculoPrefijoConfigService prefijoService, EliminacionService bitacora, ElectricoAvisos avisosElectricos)
     {
         _db = db;
         _prefijoService = prefijoService;
         _bitacora = bitacora;
+        _avisosElectricos = avisosElectricos;
+    }
+
+    /// <summary>Seguimiento 27-nov: la carga de Excel que cambia fechas de preventivo avisa a los técnicos del proveedor y a los Líderes</summary>
+    private async Task AvisarPreventivosAsync(int usuarioId)
+    {
+        if (_preventivosReprogramados.Count == 0) return;
+        var ids = _preventivosReprogramados.Distinct().ToList();
+        _preventivosReprogramados.Clear();
+        await _avisosElectricos.PreventivosImportadosAsync(ids, usuarioId);
     }
 
     // ===================== PLANTILLAS =====================
@@ -398,9 +412,11 @@ public class ExcelImportService
         {
             await tx.CommitAsync();
             resultado.Aplicado = true;
+            await AvisarPreventivosAsync(userId);
         }
         else
         {
+            _preventivosReprogramados.Clear();
             await tx.RollbackAsync();
             foreach (var h in resultado.Hojas)
             {
@@ -596,10 +612,12 @@ public class ExcelImportService
                     if (notas != null) existente.Notas = notas;
                     if (ultimo.HasValue)
                     {
+                        var proximoAntes = existente.ProximoMantenimiento;
                         existente.FechaUltimoPreventivo = ultimo;
                         existente.ProximoMantenimiento = Proximo(existente.Tipo, ultimo) ?? existente.ProximoMantenimiento;
                         existente.UltimoAvisoPreventivo = null;
                         existente.UltimoAvisoPreventivoTipo = null;
+                        if (existente.ProximoMantenimiento?.Date != proximoAntes?.Date) _preventivosReprogramados.Add(existente.Id);
                     }
                     if (horometro.HasValue) existente.Horometro = horometro;
                     existente.UpdatedAt = DateTime.UtcNow;
@@ -1108,6 +1126,7 @@ public class ExcelImportService
             if (propia != null) await propia.DisposeAsync();
         }
         resultado.Aplicado = true;
+        if (propia != null) await AvisarPreventivosAsync(imp.UsuarioId);
         return resultado;
     }
 

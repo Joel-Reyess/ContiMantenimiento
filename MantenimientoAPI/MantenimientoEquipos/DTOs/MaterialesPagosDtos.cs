@@ -29,6 +29,8 @@ public class MaterialesOrdenDto
     public bool Editable { get; set; }
     /// <summary>Por qué no se puede editar (orden validada, aún no aceptada, etc.)</summary>
     public string? Bloqueo { get; set; }
+    /// <summary>Equipos eléctricos (seguimiento 27-nov): la sección no se muestra hasta que el equipo está en el taller</summary>
+    public bool Oculto { get; set; }
     public bool AplicaGarantia { get; set; }
     public List<MaterialOrdenDto> Items { get; set; } = new();
     public decimal TotalRefacciones { get; set; }

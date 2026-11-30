@@ -34,6 +34,8 @@ export interface OrdenFilters {
   fechaDesde?: string;
   fechaHasta?: string;
   busqueda?: string;
+  /** OT-37: 'Contenedor' | 'Electrico' (sin valor = todas) */
+  flujo?: string;
   page?: number;
   pageSize?: number;
 }
@@ -51,6 +53,7 @@ export const ordenesService = {
       if (filters.fechaDesde) params.append('fechaDesde', filters.fechaDesde);
       if (filters.fechaHasta) params.append('fechaHasta', filters.fechaHasta);
       if (filters.busqueda) params.append('busqueda', filters.busqueda);
+      if (filters.flujo) params.append('flujo', filters.flujo);
       if (filters.page !== undefined) params.append('page', filters.page.toString());
       if (filters.pageSize !== undefined) params.append('pageSize', filters.pageSize.toString());
     }

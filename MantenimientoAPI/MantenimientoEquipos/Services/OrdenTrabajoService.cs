@@ -44,7 +44,8 @@ public class OrdenTrabajoService
         DateTime? hasta = null,
         List<TipoVehiculoEnum>? tiposPermitidos = null,
         string? busqueda = null,
-        PrioridadEnum? prioridad = null)
+        PrioridadEnum? prioridad = null,
+        string? flujo = null)
     {
         var query = _db.OrdenesTrabajo
             .Include(o => o.Vehiculo)
@@ -63,6 +64,12 @@ public class OrdenTrabajoService
 
         if (prioridad.HasValue)
             query = query.Where(o => o.Prioridad == prioridad.Value);
+
+        // OT-37 (28-nov): Todas (null), solo contenedores o solo equipos eléctricos
+        if (flujo == EquiposElectricosService.Electrico)
+            query = query.Where(o => o.Flujo == EquiposElectricosService.Electrico);
+        else if (flujo == "Contenedor")
+            query = query.Where(o => o.Flujo == null || o.Flujo != EquiposElectricosService.Electrico);
 
         if (tiposPermitidos != null && tiposPermitidos.Any())
         {
@@ -92,6 +99,7 @@ public class OrdenTrabajoService
                 Folio = o.Folio,
                 VehiculoCodigo = o.Vehiculo.Codigo,
                 VehiculoTipo = _db.TiposVehiculo.Where(t => t.Id == (int)o.Vehiculo.Tipo).Select(t => t.Nombre).FirstOrDefault() ?? o.Vehiculo.Tipo.ToString(),
+                Flujo = o.Flujo == EquiposElectricosService.Electrico ? EquiposElectricosService.Electrico : "Contenedor",
                 TecnicoNombre = o.TecnicoAsignado != null ? o.TecnicoAsignado.NombreCompleto : null,
                 Estado = o.Estado,
                 EstadoNombre = o.Estado.ToString(),
@@ -160,6 +168,7 @@ public class OrdenTrabajoService
                 VehiculoId = o.VehiculoId,
                 VehiculoCodigo = o.Vehiculo.Codigo,
                 VehiculoTipo = _db.TiposVehiculo.Where(t => t.Id == (int)o.Vehiculo.Tipo).Select(t => t.Nombre).FirstOrDefault() ?? o.Vehiculo.Tipo.ToString(),
+                Flujo = o.Flujo == EquiposElectricosService.Electrico ? EquiposElectricosService.Electrico : "Contenedor",
                 TecnicoAsignadoId = o.TecnicoAsignadoId,
                 TecnicoNombre = o.TecnicoAsignado != null ? o.TecnicoAsignado.NombreCompleto : null,
                 FirmadoPorId = o.FirmadoPorId,

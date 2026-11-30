@@ -57,8 +57,16 @@ public class OrdenesController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
         [FromQuery] string? busqueda = null,
-        [FromQuery] PrioridadEnum? prioridad = null)
+        [FromQuery] PrioridadEnum? prioridad = null,
+        [FromQuery] string? flujo = null)
     {
+        // OT-37 (28-nov): filtro por tipo de flujo (vacío = todas)
+        flujo = (flujo ?? "").Trim().ToLowerInvariant() switch
+        {
+            "electrico" or "eléctrico" or "electricos" or "eléctricos" => EquiposElectricosService.Electrico,
+            "contenedor" or "contenedores" => "Contenedor",
+            _ => null
+        };
         List<TipoVehiculoEnum>? tiposPermitidos = null;
         
         if (User.IsInRole("Lider") || User.IsInRole("Supervisor"))
@@ -74,7 +82,7 @@ public class OrdenesController : ControllerBase
         // Equipos eléctricos: el Líder con área ve los de su área aunque no tenga el tipo asignado, y solo esos
         var electricos = HttpContext.RequestServices.GetRequiredService<EquiposElectricosService>();
         tiposPermitidos = await electricos.TiposVisiblesLiderAsync(User.UsuarioFlujo(), tiposPermitidos);
-        var ordenes = await _ordenService.GetAllAsync(estado, tecnicoId, vehiculoId, desde, hasta, tiposPermitidos, busqueda, prioridad);
+        var ordenes = await _ordenService.GetAllAsync(estado, tecnicoId, vehiculoId, desde, hasta, tiposPermitidos, busqueda, prioridad, flujo);
         var ocultos = await electricos.VehiculosFueraDeAreaAsync(User.UsuarioFlujo());
         if (ocultos.Count > 0) ordenes = ordenes.Where(o => !ocultos.Contains(o.VehiculoCodigo)).ToList();
 
