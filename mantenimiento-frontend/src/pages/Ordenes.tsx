@@ -31,7 +31,9 @@ import {
   Trash2,
   Search,
   Camera,
-  Printer
+  Printer,
+  Zap,
+  Container
 } from 'lucide-react';
 import { catalogosService, vehiculosService } from '@/services';
 import { UbicacionBadge } from '@/components/vehiculos/UbicacionLegend';
@@ -55,6 +57,31 @@ interface FiltersState {
   busqueda: string;
   estado?: string;
   prioridad?: string;
+  /** OT-37: '' = todas, 'Contenedor' o 'Electrico' */
+  flujo?: string;
+}
+
+const opcionesFlujo = [
+  { value: '', label: 'Todas las órdenes' },
+  { value: 'Contenedor', label: 'Órdenes de contenedores' },
+  { value: 'Electrico', label: 'Órdenes de vehículos eléctricos' }
+];
+
+/** OT-37 (28-nov): etiqueta visible del flujo y el tipo de equipo de cada orden */
+function EtiquetaFlujo({ flujo, tipo }: { flujo?: string; tipo?: string }) {
+  const electrico = flujo === 'Electrico';
+  const Icono = electrico ? Zap : Container;
+  return (
+    <span
+      data-testid="etiqueta-flujo"
+      data-flujo={electrico ? 'Electrico' : 'Contenedor'}
+      className={`inline-flex items-center rounded-full border text-xs font-semibold ${electrico ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-sky-200 bg-sky-50 text-sky-800'}`}
+      style={{ gap: 4, padding: '3px 10px', maxWidth: '100%' }}
+    >
+      <Icono className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+      <span>{electrico ? 'Vehículo eléctrico' : 'Contenedor'}{tipo ? ` · ${tipo}` : ''}</span>
+    </span>
+  );
 }
 
 
@@ -433,7 +460,8 @@ export function OrdenesPage() {
       } else if (isMisOrdenes) {
         const res = await ordenesService.getMisOrdenes();
         if (res.success && res.data) {
-          setOrdenes(res.data || []);
+          const todas = res.data || [];
+          setOrdenes(filters.flujo ? todas.filter((o) => (o.flujo || 'Contenedor') === filters.flujo) : todas);
         } else {
           setOrdenes([]);
           setError(res.message || 'No se pudieron cargar tus ordenes');
@@ -443,6 +471,7 @@ export function OrdenesPage() {
           busqueda: filters.busqueda || undefined,
           estado: filters.estado ? Number(filters.estado) : undefined,
           prioridad: filters.prioridad ? Number(filters.prioridad) : undefined,
+          flujo: filters.flujo || undefined,
           page: 1,
           pageSize: 20
         });
@@ -646,6 +675,13 @@ export function OrdenesPage() {
     if (limpiezas > 0 && !ordenId) loadOrdenes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [limpiezas]);
+
+  const flujoInicial = useRef(true);
+  useEffect(() => {
+    if (flujoInicial.current) { flujoInicial.current = false; return; }
+    if (!ordenId) loadOrdenes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.flujo]);
 
   const resetFilters = () => {
     setFilters({ busqueda: '' });
@@ -978,6 +1014,7 @@ export function OrdenesPage() {
               <p className="text-continental-gray-1">Prioridad {detalle.prioridadNombre || PrioridadNombres[detalle.prioridad]}</p>
             </div>
             <div className="flex flex-col items-end gap-2" style={{ marginLeft: 'auto' }}>
+              <EtiquetaFlujo flujo={detalle.flujo} tipo={detalle.vehiculoTipo} />
               <Badge variant="secondary">{detalle.estadoNombre || EstadoOrdenNombres[detalle.estado]}</Badge>
               {(canEliminar || (esGerente && (detalle.estado === EstadoOrdenTrabajo.Validada || detalle.estado === EstadoOrdenTrabajo.Entregado))) && (
                 <Button
@@ -1671,9 +1708,9 @@ export function OrdenesPage() {
         <div className="space-y-3">
           {ordenes.map((orden) => (
             <Link key={orden.id} to={`/ordenes/${orden.id}`} className="block">
-          <Card className="px-8 py-7 hover:-translate-y-1 transition-all duration-200 border-l-4 border-continental-blue">
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
+          <Card className="px-8 py-7 hover:-translate-y-1 transition-all duration-200 border-l-4 border-continental-blue" data-testid={`orden-${orden.id}`}>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1 min-w-0" style={{ flex: '1 1 14rem' }}>
                 <div className="flex items-center gap-2">
                   <Wrench className="h-4 w-4 text-continental-blue" />
                   <p className="font-semibold text-continental-black">
@@ -1692,9 +1729,13 @@ export function OrdenesPage() {
                   Creada: {new Date(orden.fechaCreacion).toLocaleString()}
                 </p>
               </div>
-              <Badge variant={(orden.prioridad === Prioridad.Alta || orden.prioridad === Prioridad.Urgente) ? 'alta' : 'default'}>
-                {orden.estadoNombre || EstadoOrdenNombres[orden.estado]}
-              </Badge>
+              {/* OT-37: tipo de flujo y de equipo en la esquina superior derecha */}
+              <div className="flex flex-col items-end" style={{ gap: 6, marginLeft: 'auto', maxWidth: '100%' }}>
+                <EtiquetaFlujo flujo={orden.flujo} tipo={orden.vehiculoTipo} />
+                <Badge variant={(orden.prioridad === Prioridad.Alta || orden.prioridad === Prioridad.Urgente) ? 'alta' : 'default'}>
+                  {orden.estadoNombre || EstadoOrdenNombres[orden.estado]}
+                </Badge>
+              </div>
             </div>
           </Card>
         </Link>
@@ -1733,6 +1774,30 @@ export function OrdenesPage() {
           </div>
         )}
       </div>
+
+      {!ordenId && (
+        /* OT-37 (28-nov): las órdenes de contenedores y las de vehículos eléctricos por separado (Todas por defecto) */
+        <div className="flex flex-wrap items-center" style={{ gap: 8 }} role="group" aria-label="Tipo de flujo" data-testid="filtro-flujo">
+          {opcionesFlujo.map((o) => {
+            const activo = (filters.flujo || '') === o.value;
+            const Icono = o.value === 'Electrico' ? Zap : o.value === 'Contenedor' ? Container : ClipboardList;
+            return (
+              <Button
+                key={o.value || 'todas'}
+                size="sm"
+                variant={activo ? 'default' : 'outline'}
+                aria-pressed={activo}
+                data-testid={`filtro-flujo-${o.value || 'todas'}`}
+                className="flex items-center gap-2 whitespace-normal text-left"
+                onClick={() => { if (!activo) setFilters((prev) => ({ ...prev, flujo: o.value })); }}
+              >
+                <Icono className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                {o.label}
+              </Button>
+            );
+          })}
+        </div>
+      )}
 
       {!ordenId && (
         <div className="grid gap-3 md:grid-cols-4">

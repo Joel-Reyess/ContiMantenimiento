@@ -754,6 +754,7 @@ public class EquiposElectricosService
         await _db.SaveChangesAsync();
         await _db.MaterialesOrdenTrabajo.Where(x => x.OrdenTrabajoId == o.Id && !x.Descontado).ExecuteDeleteAsync();
         if (aceptada) await _seleccion.CapacidadLiberadaAsync(o.EmpresaId, u.Id);
+        await _avisos.OrdenCanceladaAsync(o.Id, m, u.Id);
         return Resultado(o, $"Orden {o.Folio} cancelada. El equipo regresa a Operativo.");
     }
 
@@ -873,6 +874,7 @@ public class EquiposElectricosService
             Descripcion = $"Próximo preventivo de {v.Codigo}: {antes:dd/MM/yyyy} → {dia:dd/MM/yyyy}", Fecha = DateTime.UtcNow
         });
         await _db.SaveChangesAsync();
+        if (antes?.Date != dia) await _avisos.PreventivoReprogramadoAsync(v.Id, antes, dia, u.Id);
         return (await ListarAsync(u, v.Id)).Equipos.First();
     }
 
@@ -1069,7 +1071,10 @@ public class EquiposElectricosService
                 RegistradaPor = f.RegistradaPorNombre, Fecha = f.Fecha
             }).ToList()
         };
-        var filasChecklist = await _db.PreventivoResultados.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id).OrderBy(x => x.Orden).ToListAsync();
+        // Seguimiento 27-nov: el checklist del preventivo se muestra hasta que el técnico confirma que el equipo está en el taller
+        var filasChecklist = o.FechaIngresoTaller == null
+            ? new List<PreventivoResultado>()
+            : await _db.PreventivoResultados.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id).OrderBy(x => x.Orden).ToListAsync();
         info.Checklist = filasChecklist.GroupBy(x => new { x.CategoriaNumero, x.Categoria }).OrderBy(g => g.Key.CategoriaNumero)
             .Select(g => new CategoriaResultadoDto
             {
@@ -1151,6 +1156,12 @@ public class EquiposElectricosService
             foreach (var a in c.Actividades.Where(a => a.Descripcion?.Trim().Length > 300))
                 throw new FlujoException($"Una actividad de {c.Nombre.Trim()} pasa de 300 caracteres.", 400);
         }
+        // Para avisar a los técnicos solo si el checklist de verdad cambió
+        var previo = await _db.ChecklistPreventivoCategorias.AsNoTracking().Where(c => c.TipoVehiculoId == tipoId && c.Activo).OrderBy(c => c.Numero)
+            .Select(c => new { c.Nombre, Actividades = c.Actividades.Where(a => a.Activo).OrderBy(a => a.Orden).Select(a => a.Descripcion).ToList() }).ToListAsync();
+        var firmaPrevia = string.Join("\n", previo.Select(c => c.Nombre + "|" + string.Join("|", c.Actividades)));
+        var firmaNueva = string.Join("\n", categorias.Select(c => c.Nombre.Trim().ToUpperInvariant() + "|"
+            + string.Join("|", c.Actividades.Where(a => !string.IsNullOrWhiteSpace(a.Descripcion)).Select(a => a.Descripcion.Trim()))));
         await using var tx = await _db.Database.BeginTransactionAsync();
         await _db.ChecklistPreventivoCategorias.Where(c => c.TipoVehiculoId == tipoId).ExecuteDeleteAsync();
         var n = 0;
@@ -1171,6 +1182,7 @@ public class EquiposElectricosService
         });
         await _db.SaveChangesAsync();
         await tx.CommitAsync();
+        if (firmaPrevia != firmaNueva && await TipoEsElectricoAsync(tipoId)) await _avisos.ChecklistActualizadoAsync(tipoId, u.Id);
         return await ChecklistTipoAsync(tipoId);
     }
 

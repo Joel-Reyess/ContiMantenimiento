@@ -288,6 +288,8 @@ export interface MaterialesOrden {
   ordenFolio: string;
   editable: boolean;
   bloqueo?: string;
+  /** Equipos eléctricos: no se muestra hasta que el equipo está en el taller */
+  oculto?: boolean;
   aplicaGarantia: boolean;
   items: MaterialOrden[];
   totalRefacciones: number;

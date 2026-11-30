@@ -15,11 +15,35 @@ public class EliminacionService
 {
     private readonly MantenimientoDbContext _db;
     private readonly PresupuestoService _presupuesto;
+    private readonly ElectricoAvisos _avisosElectricos;
 
-    public EliminacionService(MantenimientoDbContext db, PresupuestoService presupuesto)
+    public EliminacionService(MantenimientoDbContext db, PresupuestoService presupuesto, ElectricoAvisos avisosElectricos)
     {
         _db = db;
         _presupuesto = presupuesto;
+        _avisosElectricos = avisosElectricos;
+    }
+
+    /// <summary>
+    /// Seguimiento 27-nov: si el Administrador elimina una orden eléctrica abierta (o su reporte), se avisa al técnico, al Líder
+    /// y a quien reportó. Los datos del aviso se toman antes de borrar; el aviso sale después de confirmar la transacción.
+    /// </summary>
+    private async Task<List<ElectricoAvisos.Equipo>> ElectricasAbiertasAsync(IEnumerable<int> ordenIds)
+    {
+        var ids = ordenIds.ToList();
+        var abiertas = await _db.OrdenesTrabajo
+            .Where(o => ids.Contains(o.Id) && o.Flujo == EquiposElectricosService.Electrico && o.FechaDocumentoEntrega == null
+                        && o.Estado != EstadoOrdenTrabajoEnum.Validada && o.Estado != EstadoOrdenTrabajoEnum.Entregado && o.Estado != EstadoOrdenTrabajoEnum.Cancelada)
+            .Select(o => o.Id).ToListAsync();
+        var equipos = new List<ElectricoAvisos.Equipo>();
+        foreach (var id in abiertas)
+            if (await _avisosElectricos.DeOrdenAsync(id) is { } e) equipos.Add(e);
+        return equipos;
+    }
+
+    private async Task AvisarEliminadasAsync(List<ElectricoAvisos.Equipo> equipos, string? motivo, int? actor)
+    {
+        foreach (var e in equipos) await _avisosElectricos.OrdenEliminadaAsync(e, motivo, actor);
     }
 
     /// <summary>
@@ -193,8 +217,9 @@ public class EliminacionService
         var idsExistentes = reportes.Select(r => r.Id).ToList();
         var ordenes = await _db.OrdenesTrabajo
             .Where(o => o.ReporteFallaId.HasValue && idsExistentes.Contains(o.ReporteFallaId.Value))
-            .Select(o => new { ReporteId = o.ReporteFallaId!.Value, o.Folio })
+            .Select(o => new { ReporteId = o.ReporteFallaId!.Value, o.Id, o.Folio })
             .ToListAsync();
+        var electricas = await ElectricasAbiertasAsync(ordenes.Select(o => o.Id));
 
         using var tx = await _db.Database.BeginTransactionAsync();
         var (nReportes, nOrdenes) = await EliminarReportesAsync(idsExistentes,
@@ -208,6 +233,7 @@ public class EliminacionService
         }
         await _db.SaveChangesAsync();
         await tx.CommitAsync();
+        await AvisarEliminadasAsync(electricas, "se eliminó su reporte de falla", usuarioId);
 
         return new EliminacionResultadoDto { Reportes = nReportes, Ordenes = nOrdenes, Folios = reportes.Select(r => r.Folio).ToList() };
     }
@@ -220,6 +246,7 @@ public class EliminacionService
             .Select(o => new { o.Id, o.Folio, o.Estado, Vehiculo = o.Vehiculo.Codigo, Reporte = o.ReporteFalla != null ? o.ReporteFalla.Folio : null })
             .FirstOrDefaultAsync();
         if (orden == null) return new EliminacionResultadoDto();
+        var electricas = await ElectricasAbiertasAsync(new[] { orden.Id });
 
         using var tx = await _db.Database.BeginTransactionAsync();
         var n = await EliminarOrdenesAsync(new[] { orden.Id },
@@ -230,6 +257,7 @@ public class EliminacionService
                 : $" (el reporte {orden.Reporte} quedó sin orden)") + (motivo == null ? "" : $". Motivo: {motivo}"));
         await _db.SaveChangesAsync();
         await tx.CommitAsync();
+        await AvisarEliminadasAsync(electricas, motivo, usuarioId);
 
         return new EliminacionResultadoDto { Ordenes = n, Folios = new List<string> { orden.Folio } };
     }

@@ -22,6 +22,7 @@ const MODULOS: Record<string, string> = {
   SolicitudActividadAdicional: 'Actividad adicional',
   SolicitudCambio: 'Solicitud de cambio',
   Empresa: 'Empresa proveedora',
+  ChecklistPreventivo: 'Checklist preventivo',
   Sistema: 'Sistema'
 };
 
@@ -29,7 +30,11 @@ const ACCIONES: Record<string, string> = {
   Eliminar: 'Eliminación',
   DescartarPago: 'Orden de pago eliminada',
   Importar: 'Importación',
-  Reiniciar: 'Reinicio de datos'
+  Reiniciar: 'Reinicio de datos',
+  // EQE-20 (28-nov): cambios del Administrador en el flujo de equipos eléctricos
+  AjustarPreventivo: 'Fecha de preventivo',
+  AjustarPeriodicidad: 'Periodicidad del preventivo',
+  Editar: 'Edición'
 };
 
 // index.css anula los padding/margin de Tailwind (`* { padding: 0; margin: 0 }`): celdas con estilo en línea

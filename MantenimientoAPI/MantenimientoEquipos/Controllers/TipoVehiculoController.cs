@@ -18,9 +18,11 @@ namespace MantenimientoEquipos.Controllers
         private readonly ITipoVehiculoRepository _tipoVehiculoRepository;
         private readonly EliminacionService _eliminacion;
         private readonly MantenimientoDbContext _db;
+        private readonly ElectricoAvisos _avisosElectricos;
 
-        public TipoVehiculoController(ITipoVehiculoRepository tipoVehiculoRepository, EliminacionService eliminacion, MantenimientoDbContext db)
+        public TipoVehiculoController(ITipoVehiculoRepository tipoVehiculoRepository, EliminacionService eliminacion, MantenimientoDbContext db, ElectricoAvisos avisosElectricos)
         {
+            _avisosElectricos = avisosElectricos;
             _db = db;
             _tipoVehiculoRepository = tipoVehiculoRepository;
             _eliminacion = eliminacion;
@@ -108,6 +110,8 @@ namespace MantenimientoEquipos.Controllers
                 return NotFound();
             }
 
+            // Seguimiento 27-nov: si el Administrador cambia la periodicidad de un tipo eléctrico, se avisa a los técnicos del proveedor
+            var periodicidadAntes = (tipo.FlujoMantenimiento, tipo.FrecuenciaMantenimientoDias, tipo.HorasPreventivo);
             tipo.Nombre = tipoDto.Nombre;
             tipo.Descripcion = tipoDto.Descripcion;
             if (tipoDto.ImagenUrl != null)
@@ -157,6 +161,18 @@ namespace MantenimientoEquipos.Controllers
             tipo.UpdatedAt = DateTime.UtcNow;
 
             await _tipoVehiculoRepository.UpdateAsync(tipo);
+
+            if (tipo.FlujoMantenimiento == EquiposElectricosService.Electrico && periodicidadAntes.FlujoMantenimiento == EquiposElectricosService.Electrico
+                && (periodicidadAntes.FrecuenciaMantenimientoDias != tipo.FrecuenciaMantenimientoDias || periodicidadAntes.HorasPreventivo != tipo.HorasPreventivo))
+            {
+                // EQE-20 (28-nov): el cambio queda en la bitácora y se avisa a los técnicos del proveedor
+                static string Texto(int? dias, int? horas) => $"{(dias is > 0 ? $"{dias} días" : "sin días")} / {(horas is > 0 ? $"{horas} horas" : "sin horas")}";
+                _eliminacion.Registrar(User.UsuarioId(), User.NombreUsuario(), "TipoVehiculo", tipo.Id,
+                    $"Periodicidad del preventivo de {tipo.Nombre}: {Texto(periodicidadAntes.FrecuenciaMantenimientoDias, periodicidadAntes.HorasPreventivo)} → {Texto(tipo.FrecuenciaMantenimientoDias, tipo.HorasPreventivo)}",
+                    "AjustarPeriodicidad");
+                await _db.SaveChangesAsync();
+                await _avisosElectricos.PeriodicidadActualizadaAsync(tipo.Nombre, tipo.FrecuenciaMantenimientoDias, tipo.HorasPreventivo, User.UsuarioFlujo().Id);
+            }
 
             return NoContent();
         }

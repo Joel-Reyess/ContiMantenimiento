@@ -5,7 +5,7 @@ import {
   Stethoscope, Trash2, Truck, Upload, UserCog, Wrench, X, XCircle,
 } from 'lucide-react';
 import { Button, Input, Modal, ModalFooter, Textarea, useConfirm, useToast } from '@/components/ui';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getFullImageUrl } from '@/lib/utils';
 import type { ApiResponse } from '@/interfaces';
 import type { FallaDiagnostico, Flujo, ResultadoFlujo } from '@/services/flujoService';
 import { electricoService, type FallaRequest, type ResultadoChecklist } from '@/services/electricoService';
@@ -695,7 +695,7 @@ export function PanelElectrico({ flujo, onCambio }: PanelElectricoProps) {
         <div className="flex flex-col text-sm" style={{ ...caja, gap: 6 }} data-testid="documentos-entrega">
           <p className="font-semibold text-continental-black" style={{ marginBottom: 0 }}>Documento de entrega firmado</p>
           {info.documentos.map((d) => (
-            <a key={d.id} href={d.url} target="_blank" rel="noreferrer" className="text-continental-blue-dark underline" style={{ overflowWrap: 'anywhere' }}>
+            <a key={d.id} href={getFullImageUrl(d.url)} target="_blank" rel="noreferrer" className="text-continental-blue-dark underline" style={{ overflowWrap: 'anywhere' }}>
               {d.nombreArchivo} <span className="text-continental-gray-1">· {d.subidoPor}, {formatDateTime(d.fecha)}</span>
             </a>
           ))}

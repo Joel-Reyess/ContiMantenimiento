@@ -215,6 +215,7 @@ public class DashboardService
                 Folio = o.Folio,
                 VehiculoCodigo = o.Vehiculo.Codigo,
                 VehiculoTipo = _db.TiposVehiculo.Where(t => t.Id == (int)o.Vehiculo.Tipo).Select(t => t.Nombre).FirstOrDefault() ?? o.Vehiculo.Tipo.ToString(),
+                Flujo = o.Flujo == EquiposElectricosService.Electrico ? EquiposElectricosService.Electrico : "Contenedor",
                 Estado = o.Estado,
                 EstadoNombre = o.Estado.ToString(),
                 Prioridad = o.Prioridad,

@@ -16,6 +16,8 @@ public class OrdenTrabajoDto
     public int VehiculoId { get; set; }
     public string? VehiculoCodigo { get; set; }
     public string? VehiculoTipo { get; set; }
+    /// <summary>OT-37 (28-nov): "Contenedor" o "Electrico", para la etiqueta de la orden</summary>
+    public string Flujo { get; set; } = "Contenedor";
     public int? VehiculoUbicacion { get; set; }
     public string? VehiculoUbicacionNombre { get; set; }
     public int? TecnicoAsignadoId { get; set; }
@@ -124,6 +126,8 @@ public class OrdenTrabajoListDto
     public required string Folio { get; set; }
     public required string VehiculoCodigo { get; set; }
     public string? VehiculoTipo { get; set; }
+    /// <summary>OT-37 (28-nov): "Contenedor" o "Electrico", para el filtro y la etiqueta del listado</summary>
+    public string Flujo { get; set; } = "Contenedor";
     public int? VehiculoUbicacion { get; set; }
     public string? VehiculoUbicacionNombre { get; set; }
     public string? TecnicoNombre { get; set; }
