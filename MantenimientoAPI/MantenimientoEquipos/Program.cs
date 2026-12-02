@@ -99,20 +99,28 @@ builder.Services.AddScoped<EquiposElectricosService>();
 if (!string.Equals(builder.Configuration["Electrico:RecordatoriosAutomaticos"], "false", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddHostedService<AvisosElectricosHostedService>();
 
-// Configuración CORS para permitir peticiones desde el frontend
-var allowedOrigins = new[] {
+// Configuración CORS: direcciones desde las que se puede abrir el front. El navegador compara la dirección EXACTA
+// que el usuario escribió (nombre o IP y puerto); si no está aquí, bloquea la respuesta y el front solo muestra
+// "Failed to fetch" (p. ej. el login entrando por la IP del servidor en lugar de su nombre).
+var allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+{
     "http://localhost:5173",
     "http://localhost:5174",
     "http://localhost:5175",
     "http://localhost:3000",
     "http://slas052a:5174",
+    "http://10.220.54.72:5174", // slas052a por IP
     "https://x5xc1dsr-5173.usw3.devtunnels.ms",
-    // Agregar aquí otros orígenes permitidos en producción
 };
+// Otras direcciones sin recompilar: appsettings "Cors": { "OrigenesPermitidos": [ "http://otro-nombre:5174" ] }
+foreach (var origen in builder.Configuration.GetSection("Cors:OrigenesPermitidos").Get<string[]>() ?? Array.Empty<string>())
+{
+    if (!string.IsNullOrWhiteSpace(origen)) allowedOrigins.Add(origen.Trim().TrimEnd('/'));
+}
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("FrontendPolicy", policy =>
-        policy.WithOrigins(allowedOrigins)
+        policy.SetIsOriginAllowed(origen => allowedOrigins.Contains(origen.TrimEnd('/')))
             .AllowAnyHeader()
             .AllowAnyMethod()
             // Para que el navegador pueda leer el nombre de los archivos Excel descargados

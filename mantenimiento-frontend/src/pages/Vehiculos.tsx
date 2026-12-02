@@ -994,7 +994,7 @@ export function VehiculosPage() {
       {vehiculos.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-4 px-4">
             <div className="text-sm text-gray-500">
-                Pagina {pagination.page} de {pagination.totalPages} ({pagination.totalItems} registros)
+                Página {pagination.page} de {pagination.totalPages} ({pagination.totalItems} registros)
             </div>
             <div className="flex gap-2">
                 <Button 
