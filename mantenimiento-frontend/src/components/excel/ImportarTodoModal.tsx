@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileSpreadsheet, Loader2, Upload } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle, Button, Modal, ModalFooter, useConfirm, useToast } from '@/components/ui';
+import { copiaEnMemoria } from '@/lib/archivos';
 import { excelService, type ExcelCredencial, type ExcelImportTodoResult } from '@/services/excelService';
 
 interface ImportarTodoModalProps {
@@ -47,6 +48,8 @@ export function ImportarTodoModal({ isOpen, onClose, onImportado }: ImportarTodo
   const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
   const [archivo, setArchivo] = useState<File | null>(null);
+  // Copia en memoria del archivo tal como se validó: "Importar" manda exactamente lo que se revisó
+  const [validado, setValidado] = useState<File | null>(null);
   const [resultado, setResultado] = useState<ExcelImportTodoResult | null>(null);
   const [procesando, setProcesando] = useState<'' | 'validar' | 'importar'>('');
   const [error, setError] = useState('');
@@ -56,6 +59,7 @@ export function ImportarTodoModal({ isOpen, onClose, onImportado }: ImportarTodo
   useEffect(() => {
     if (isOpen) {
       setArchivo(null);
+      setValidado(null);
       setResultado(null);
       setError('');
       setProcesando('');
@@ -84,13 +88,29 @@ export function ImportarTodoModal({ isOpen, onClose, onImportado }: ImportarTodo
     setProcesando(aplicar ? 'importar' : 'validar');
     setError('');
     try {
-      const res = await excelService.importarTodo(archivo, aplicar);
+      // Al validar se lee el archivo en ese momento (si cambió en el disco desde que se eligió, se pide elegirlo de nuevo);
+      // al importar se manda la copia que se validó, aunque el archivo original ya se haya modificado
+      let enviado = aplicar ? validado : null;
+      if (!enviado) {
+        try {
+          enviado = await copiaEnMemoria(archivo);
+        } catch (err) {
+          setArchivo(null);
+          setValidado(null);
+          setResultado(null);
+          setError(err instanceof Error ? err.message : 'No se pudo leer el archivo');
+          return;
+        }
+      }
+      const res = await excelService.importarTodo(enviado, aplicar);
       if (!res.success || !res.data) {
         setResultado(null);
+        setValidado(null);
         setError(res.message || 'No se pudo procesar el archivo');
         return;
       }
       setResultado(res.data);
+      if (!aplicar) setValidado(enviado);
       if (res.data.aplicado) {
         toast.exito(res.message || 'Importación aplicada');
         onImportado?.(res.data);
@@ -127,6 +147,7 @@ export function ImportarTodoModal({ isOpen, onClose, onImportado }: ImportarTodo
           className="hidden"
           onChange={(e) => {
             setArchivo(e.target.files?.[0] ?? null);
+            setValidado(null);
             setResultado(null);
             setError('');
             e.target.value = '';

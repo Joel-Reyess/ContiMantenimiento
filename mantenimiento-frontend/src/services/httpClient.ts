@@ -1,4 +1,5 @@
 import type { ApiResponse } from '@/interfaces';
+import { esErrorDeRed, MENSAJE_ENVIO_ARCHIVO, MENSAJE_SIN_RESPUESTA } from '@/lib/archivos';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -96,7 +97,8 @@ class HttpClient {
       console.error('Error en la petición:', error);
       return {
         success: false,
-        message: error instanceof Error ? error.message : 'Error de conexión',
+        // Sin respuesta del servidor el navegador solo dice "Failed to fetch"
+        message: esErrorDeRed(error) ? MENSAJE_SIN_RESPUESTA : error instanceof Error ? error.message : 'Error de conexión',
         data: null as T
       };
     }
@@ -159,7 +161,8 @@ class HttpClient {
       console.error('Error al subir archivo:', error);
       return {
         success: false,
-        message: error instanceof Error ? error.message : 'Error al subir archivo',
+        // "Failed to fetch": sin respuesta del servidor o el archivo cambió en el disco después de elegirlo
+        message: esErrorDeRed(error) ? MENSAJE_ENVIO_ARCHIVO : error instanceof Error ? error.message : 'Error al subir archivo',
         data: null as T
       };
     }

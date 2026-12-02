@@ -1,5 +1,6 @@
 import httpClient from './httpClient';
 import type { ApiResponse } from '@/interfaces';
+import { esErrorDeRed, MENSAJE_SIN_RESPUESTA } from '@/lib/archivos';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -55,9 +56,14 @@ export interface ExcelImportTodoResult {
 /** Descarga un archivo del backend (con el token) y lo guarda con el nombre que manda el servidor */
 async function descargar(endpoint: string, nombrePorDefecto: string): Promise<void> {
   const token = localStorage.getItem('token');
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+  } catch (err) {
+    throw esErrorDeRed(err) ? new Error(MENSAJE_SIN_RESPUESTA) : err;
+  }
 
   if (!response.ok) {
     let mensaje = `Error ${response.status} al descargar el archivo`;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileSpreadsheet, KeyRound, Loader2, Upload } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle, Button, Modal, ModalFooter, useConfirm, useToast } from '@/components/ui';
+import { copiaEnMemoria } from '@/lib/archivos';
 import { excelService, HOJA_DE, type EntidadImportable, type ExcelCredencial, type ExcelImportResult, type FormatoExport } from '@/services/excelService';
 
 interface ExcelImportModalProps {
@@ -47,6 +48,8 @@ export function ExcelImportModal({ isOpen, onClose, entidad, titulo, onImportado
   const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
   const [archivo, setArchivo] = useState<File | null>(null);
+  // Copia en memoria del archivo tal como se validó: "Importar" manda exactamente lo que se revisó
+  const [validado, setValidado] = useState<File | null>(null);
   const [resultado, setResultado] = useState<ExcelImportResult | null>(null);
   const [procesando, setProcesando] = useState<'' | 'plantilla' | 'validar' | 'importar'>('');
   const [error, setError] = useState('');
@@ -57,6 +60,7 @@ export function ExcelImportModal({ isOpen, onClose, entidad, titulo, onImportado
   useEffect(() => {
     if (isOpen) {
       setArchivo(null);
+      setValidado(null);
       setResultado(null);
       setError('');
       setProcesando('');
@@ -97,13 +101,29 @@ export function ExcelImportModal({ isOpen, onClose, entidad, titulo, onImportado
     setProcesando(aplicar ? 'importar' : 'validar');
     setError('');
     try {
-      const res = await excelService.importar(entidad, archivo, aplicar);
+      // Al validar se lee el archivo en ese momento (si cambió en el disco desde que se eligió, se pide elegirlo de nuevo);
+      // al importar se manda la copia que se validó, aunque el archivo original ya se haya modificado
+      let enviado = aplicar ? validado : null;
+      if (!enviado) {
+        try {
+          enviado = await copiaEnMemoria(archivo);
+        } catch (err) {
+          setArchivo(null);
+          setValidado(null);
+          setResultado(null);
+          setError(err instanceof Error ? err.message : 'No se pudo leer el archivo');
+          return;
+        }
+      }
+      const res = await excelService.importar(entidad, enviado, aplicar);
       if (!res.success || !res.data) {
         setResultado(null);
+        setValidado(null);
         setError(res.message || 'No se pudo procesar el archivo');
         return;
       }
       setResultado(res.data);
+      if (!aplicar) setValidado(enviado);
       if (res.data.aplicado) {
         onImportado(res.data);
         if (res.data.credenciales?.length) setCredenciales(res.data.credenciales);
@@ -228,6 +248,7 @@ export function ExcelImportModal({ isOpen, onClose, entidad, titulo, onImportado
             className="hidden"
             onChange={(e) => {
               setArchivo(e.target.files?.[0] ?? null);
+              setValidado(null);
               setResultado(null);
               setError('');
               // Permite volver a elegir el mismo archivo después de corregirlo en Excel
