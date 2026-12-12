@@ -102,6 +102,8 @@ export interface VehiculoFilters {
   excluirTipo?: number;
   /** Prefijo del código (catálogo de prefijos) */
   prefijo?: string;
+  /** Versión 2: Contenedor (Flota) o Electrico (módulo Vehículos Eléctricos) */
+  flujo?: 'Contenedor' | 'Electrico';
   page?: number;
   pageSize?: number;
 }
@@ -158,6 +160,7 @@ export const vehiculosService = {
       if (filters.soloActivos !== undefined) params.append('soloActivos', filters.soloActivos.toString());
       if (filters.excluirTipo !== undefined) params.append('excluirTipo', filters.excluirTipo.toString());
       if (filters.prefijo) params.append('prefijo', filters.prefijo);
+      if (filters.flujo) params.append('flujo', filters.flujo);
       if (filters.page !== undefined) params.append('page', filters.page.toString());
       if (filters.pageSize !== undefined) params.append('pageSize', filters.pageSize.toString());
     }

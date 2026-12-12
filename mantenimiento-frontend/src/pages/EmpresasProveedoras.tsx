@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, Loader2, Pencil, Plus, Power, RefreshCcw, Save, Trash2, Zap } from 'lucide-react';
+import { Building2, Loader2, Pencil, Plus, Power, RefreshCcw, Save, Trash2, UserCog, Zap } from 'lucide-react';
 import {
   Alert,
   AlertDescription,
@@ -16,6 +16,8 @@ import {
   useToast
 } from '@/components/ui';
 import { empresasService, type Empresa, type EmpresaRequest } from '@/services/empresasService';
+import { usuariosService } from '@/services/usuariosService';
+import type { UserList } from '@/interfaces';
 import { VolverConfiguracion } from '@/components/configuracion/VolverConfiguracion';
 
 type CampoError = 'nombre' | 'identificador' | 'email' | 'general';
@@ -47,6 +49,7 @@ export function EmpresasProveedorasPage() {
   const [abierto, setAbierto] = useState(false);
   const [editando, setEditando] = useState<Empresa | null>(null);
   const [form, setForm] = useState<EmpresaRequest>(FORM_VACIO);
+  const [tecnicosEmpresa, setTecnicosEmpresa] = useState<UserList[] | null>(null);
   const [errores, setErrores] = useState<Partial<Record<CampoError, string>>>({});
   const [guardando, setGuardando] = useState(false);
 
@@ -96,10 +99,17 @@ export function EmpresasProveedorasPage() {
       proveedorElectrico: !!e.proveedorElectrico,
       contacto: e.contacto || '',
       telefono: e.telefono || '',
-      email: e.email || ''
+      email: e.email || '',
+      encargadoTallerId: e.encargadoTallerId ?? 0
     });
     setErrores({});
     setAbierto(true);
+    // EQE-23: candidatos a Encargado del taller = técnicos activos de la empresa
+    setTecnicosEmpresa(null);
+    void usuariosService.getAll({ activo: true, page: 1, pageSize: 2000 }).then((r) => {
+      const items = r.success && r.data ? r.data.items ?? [] : [];
+      setTecnicosEmpresa(items.filter((u) => u.empresaId === e.id && u.activo && u.rolNombre === 'Tecnico'));
+    });
   };
 
   const guardar = async () => {
@@ -119,7 +129,9 @@ export function EmpresasProveedorasPage() {
         proveedorElectrico: !!form.proveedorElectrico,
         contacto: form.contacto?.trim() || undefined,
         telefono: form.telefono?.trim() || undefined,
-        email: form.email?.trim() || undefined
+        email: form.email?.trim() || undefined,
+        // Solo al editar (los técnicos se ligan a la empresa después de darla de alta)
+        ...(editando ? { encargadoTallerId: form.encargadoTallerId ?? 0 } : {})
       };
       const res = editando ? await empresasService.update(editando.id, payload) : await empresasService.create(payload);
       if (!res.success) {
@@ -275,7 +287,7 @@ export function EmpresasProveedorasPage() {
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="lista-empresas">
           {visibles.map((e) => (
-            <Card key={e.id} className={`border-l-4 flex flex-col gap-3 ${e.activo ? 'border-continental-blue' : 'border-continental-gray-3'}`}>
+            <Card key={e.id} className={`border-l-4 flex flex-col gap-3 ${e.activo ? 'border-continental-blue' : 'border-continental-gray-3'}`} data-testid={`empresa-${e.id}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex flex-col gap-1">
                   <div className="flex items-center gap-2">
@@ -297,6 +309,11 @@ export function EmpresasProveedorasPage() {
               {(e.contacto || e.telefono || e.email) && (
                 <p className="text-sm text-continental-gray-1 break-words">
                   {[e.contacto, e.telefono, e.email].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              {e.encargadoTaller && (
+                <p className="flex items-center text-sm text-continental-gray-1" style={{ gap: 6 }} data-testid="encargado-taller">
+                  <UserCog className="h-4 w-4 flex-shrink-0" /> Encargado del taller: <strong className="text-continental-black">{e.encargadoTaller}</strong>
                 </p>
               )}
               <p className="text-xs text-continental-gray-2">
@@ -384,6 +401,31 @@ export function EmpresasProveedorasPage() {
               </span>
             </span>
           </label>
+          {/* EQE-23: Encargado del taller (ve pólizas, saldos y montos de su empresa) */}
+          {editando && (
+            <Select
+              label="Encargado del taller"
+              data-testid="encargado-taller-select"
+              value={String(form.encargadoTallerId ?? 0)}
+              onChange={(v) => campo('general', { encargadoTallerId: Number(v) })}
+              disabled={tecnicosEmpresa === null}
+              options={[
+                { value: '0', label: tecnicosEmpresa === null ? 'Cargando técnicos...' : 'Sin encargado' },
+                ...(tecnicosEmpresa ?? []).map((u) => ({ value: String(u.id), label: u.nombreCompleto })),
+                // El encargado actual aunque ya no salga en la lista (p. ej. si se desactivó)
+                ...(editando.encargadoTallerId && tecnicosEmpresa && !tecnicosEmpresa.some((u) => u.id === editando.encargadoTallerId)
+                  ? [{ value: String(editando.encargadoTallerId), label: `${editando.encargadoTaller ?? 'Encargado actual'} (no disponible)` }]
+                  : [])
+              ]}
+            />
+          )}
+          {editando && (
+            <p className="text-xs text-continental-gray-1" style={{ marginTop: -6 }}>
+              {tecnicosEmpresa && tecnicosEmpresa.length === 0
+                ? 'La empresa no tiene técnicos activos.'
+                : 'Un técnico activo de la empresa; ve las pólizas, saldos y montos de su empresa.'}
+            </p>
+          )}
           <p className="text-sm font-semibold text-continental-black">Contacto (opcional)</p>
           <Input label="Nombre del contacto" value={form.contacto || ''} onChange={(e) => campo('general', { contacto: e.target.value })} maxLength={100} />
           <div className="grid gap-3 sm:grid-cols-2">

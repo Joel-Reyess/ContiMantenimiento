@@ -20,6 +20,9 @@ export interface Empresa {
   ordenesPago: number;
   /** Actividades con tarifa propia */
   tarifas: number;
+  /** Encargado del taller (versión 2, EQE-23): técnico activo de la empresa; ve pólizas y montos */
+  encargadoTallerId?: number | null;
+  encargadoTaller?: string | null;
 }
 
 export interface EmpresaRequest {
@@ -31,6 +34,8 @@ export interface EmpresaRequest {
   contacto?: string;
   telefono?: string;
   email?: string;
+  /** Encargado del taller: id de un técnico activo de la empresa; 0 = quitarlo; sin el campo no cambia */
+  encargadoTallerId?: number;
 }
 
 /** Precio pactado de una actividad del checklist para la empresa (CFG-08) */

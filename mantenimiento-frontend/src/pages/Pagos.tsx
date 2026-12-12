@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  Input,
   Modal,
   ModalFooter,
   Select,
@@ -18,6 +19,8 @@ import {
 import { pagosService } from '@/services/pagosService';
 import { ordenesService } from '@/services/ordenesService';
 import { empresasService, type Empresa } from '@/services/empresasService';
+import { catalogosService } from '@/services/catalogosService';
+import type { Area } from '@/interfaces';
 import { useAuth } from '@/contexts/AuthContext';
 import { BotonExportar } from '@/components/excel/BotonExportar';
 import { excelService } from '@/services/excelService';
@@ -40,6 +43,10 @@ interface FiltersState {
   estado?: string;
   /** '' = todas, '0' = técnicos sin empresa, o el id de la empresa */
   empresa?: string;
+  /** Versión 2: Contenedor / Electrico, con subfiltros de área y mes (yyyy-MM) */
+  flujo?: string;
+  area?: string;
+  mes?: string;
 }
 
 /** Texto seguro para la hoja de impresión */
@@ -80,6 +87,7 @@ export function PagosPage() {
   const [detallePago, setDetallePago] = useState<RegistroPago | null>(null);
   // Empresas proveedoras para el filtro (PDF 06-nov)
   const [empresas, setEmpresas] = useState<Empresa[]>([]);
+  const [areas, setAreas] = useState<Area[]>([]);
   const [detalleOpen, setDetalleOpen] = useState(false);
   const [guardandoDetalle, setGuardandoDetalle] = useState(false);
   const [pagando, setPagando] = useState(false);
@@ -105,6 +113,9 @@ export function PagosPage() {
       const res = await pagosService.getAll({
         estado: filters.estado ? Number(filters.estado) : undefined,
         empresaId: filters.empresa ? Number(filters.empresa) : undefined,
+        flujo: filters.flujo || undefined,
+        areaId: filters.area ? Number(filters.area) : undefined,
+        mes: filters.mes || undefined,
         page: 1,
         pageSize: 20
       });
@@ -139,6 +150,9 @@ export function PagosPage() {
     empresasService.getAll().then((r) => {
       if (r.success && r.data) setEmpresas(r.data);
     });
+    void catalogosService.getAreas().then((r) => {
+      if (r.success && r.data) setAreas(r.data);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -165,7 +179,7 @@ export function PagosPage() {
     // Recargar pagos cuando cambia el filtro de estado o de empresa
     loadPagos();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.estado, filters.empresa]);
+  }, [filters.estado, filters.empresa, filters.flujo, filters.area, filters.mes]);
 
   // Prefetch info de orden (vehiculo + falla) para mostrar en tarjetas
   useEffect(() => {
@@ -571,6 +585,39 @@ export function PagosPage() {
           )}
         </div>
       </div>
+      {/* Versión 2: filtro por flujo con subfiltros de área y mes */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2" data-testid="filtros-pagos-v2">
+        <Select
+          aria-label="Flujo"
+          data-testid="filtro-flujo-pagos"
+          options={[
+            { value: '', label: 'Todos los flujos' },
+            { value: 'Contenedor', label: 'Contenedores' },
+            { value: 'Electrico', label: 'Equipos eléctricos' }
+          ]}
+          value={filters.flujo || ''}
+          onChange={(value) => setFilters((prev) => ({ ...prev, flujo: value }))}
+        />
+        <Select
+          aria-label="Área"
+          data-testid="filtro-area-pagos"
+          options={[{ value: '', label: 'Todas las áreas' }, ...areas.map((a) => ({ value: String(a.id), label: a.nombre }))]}
+          value={filters.area || ''}
+          onChange={(value) => setFilters((prev) => ({ ...prev, area: value }))}
+        />
+        <Input
+          type="month"
+          aria-label="Mes"
+          data-testid="filtro-mes-pagos"
+          value={filters.mes || ''}
+          onChange={(e) => setFilters((prev) => ({ ...prev, mes: e.target.value }))}
+        />
+        {(filters.flujo || filters.area || filters.mes) && (
+          <Button variant="ghost" onClick={() => setFilters((prev) => ({ ...prev, flujo: '', area: '', mes: '' }))}>
+            Quitar flujo, área y mes
+          </Button>
+        )}
+      </div>
       <p className="text-sm text-continental-gray-1" style={{ marginBottom: 0 }}>
         Las órdenes de pago se generan automáticamente cuando la orden de trabajo se valida (DISPONIBLE), con las actividades realizadas y las tarifas de la empresa del técnico. Las refacciones se listan solo como referencia.
       </p>
@@ -659,6 +706,15 @@ export function PagosPage() {
                             {pago.folio ? `${pago.folio} · ` : ''}OT {pago.ordenTrabajoFolio || pago.ordenTrabajoId}
                           </p>
                         </div>
+                        {pago.flujo && (
+                          <p className="flex flex-wrap items-center gap-2 text-sm text-continental-gray-1" data-testid="flujo-pago">
+                            <span className="rounded-full text-xs font-semibold text-white" style={{ padding: '1px 8px', backgroundColor: pago.flujo === 'Electrico' ? '#ff8c00' : '#004eaf' }}>
+                              {pago.flujo === 'Electrico' ? 'Equipo eléctrico' : 'Contenedor'}
+                            </span>
+                            {pago.areaNombre && <span>Área: {pago.areaNombre}</span>}
+                            {pago.flujo === 'Electrico' && pago.tipoMantenimiento && <span>· {pago.tipoMantenimiento}</span>}
+                          </p>
+                        )}
                         {vehiculo && <p className="text-sm text-continental-gray-1">Vehiculo: {vehiculo}</p>}
                         {falla && <p className="text-sm text-continental-gray-1">Falla: {falla}</p>}
                       </>

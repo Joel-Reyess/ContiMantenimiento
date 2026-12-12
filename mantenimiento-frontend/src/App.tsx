@@ -31,6 +31,8 @@ import { PresupuestoEmpresasPage } from '@/pages/PresupuestoEmpresas';
 import { FormatoEntregaPage } from '@/pages/FormatoEntrega';
 import { EquiposElectricosPage } from '@/pages/EquiposElectricos';
 import { CatalogoFallasPage } from '@/pages/CatalogoFallas';
+import { PolizasPage } from '@/pages/Polizas';
+import { MisPendientesPage } from '@/pages/MisPendientes';
 
 function App() {
   return (
@@ -253,6 +255,26 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['SuperUsuario', 'Administrador', 'Supervisor', 'Lider', 'Tecnico', 'Operador']}>
                   <EquiposElectricosPage />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Pólizas y saldo por área (EQE-30): Administrador; el Encargado del taller (técnico) solo consulta */}
+            <Route
+              path="polizas"
+              element={
+                <ProtectedRoute allowedRoles={['SuperUsuario', 'Administrador', 'Tecnico']}>
+                  <PolizasPage />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Mis pendientes del flujo eléctrico (EQE-31); el Operador no tiene pendientes */}
+            <Route
+              path="mis-pendientes"
+              element={
+                <ProtectedRoute allowedRoles={['SuperUsuario', 'Administrador', 'Lider', 'Tecnico']}>
+                  <MisPendientesPage />
                 </ProtectedRoute>
               }
             />

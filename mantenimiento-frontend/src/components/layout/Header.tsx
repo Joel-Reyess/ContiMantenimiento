@@ -6,6 +6,7 @@ import { Bell, Menu, LogOut, User, ChevronDown } from 'lucide-react';
 import { getInitials } from '@/lib/utils';
 import continentalLogo from '@/assets/continental_real.png';
 import { notificacionesService } from '@/services/notificacionesService';
+import { PendientesBoton } from '@/components/pendientes/PendientesBoton';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -54,12 +55,12 @@ export function Header({ onToggleSidebar }: HeaderProps) {
   return (
     <header className="fixed top-0 left-0 right-0 z-50 bg-continental-gradient shadow-[0_20px_45px_rgba(0,0,0,0.25)]">
       <div className="mx-auto flex min-h-[6.5rem] max-w-[1920px] items-center justify-between px-5 py-4 md:px-10 text-white">
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
           <Button
             variant="ghost"
             size="icon"
             onClick={onToggleSidebar}
-            className="!h-12 !w-12 rounded-full border border-white/30 bg-white/10 text-white hover:bg-white/20"
+            className="!h-12 !w-12 flex-shrink-0 rounded-full border border-white/30 bg-white/10 text-white hover:bg-white/20"
             aria-label="Abrir o cerrar menú"
           >
             <Menu className="h-6 w-6" />
@@ -85,7 +86,9 @@ export function Header({ onToggleSidebar }: HeaderProps) {
           </Link>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-shrink-0 items-center gap-2 sm:gap-3">
+          {/* EQE-31: contador de pendientes por rol y ventana de lo urgente al entrar */}
+          <PendientesBoton />
           <Link to="/notificaciones">
             <Button
               variant="ghost"

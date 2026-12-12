@@ -28,6 +28,11 @@ export interface RegistroPago {
   ordenTrabajo?: any; // Consider typing this properly with OrdenTrabajo interface if possible
   ordenCompraId?: number;
   ordenCompraFolio?: string;
+  /** Versión 2: Contenedor o Electrico (en eléctricos la orden de pago es la cuota de la póliza del área) */
+  flujo?: string;
+  areaId?: number | null;
+  areaNombre?: string | null;
+  tipoMantenimiento?: string | null;
 }
 
 export interface PagoFilters {
@@ -37,6 +42,10 @@ export interface PagoFilters {
   estado?: number;
   fechaDesde?: string;
   fechaHasta?: string;
+  /** Contenedor / Electrico, con subfiltros de área y mes (yyyy-MM) */
+  flujo?: string;
+  areaId?: number;
+  mes?: string;
   page?: number;
   pageSize?: number;
 }
@@ -115,6 +124,9 @@ export const pagosService = {
       if (filters.estado !== undefined) params.append('estado', filters.estado.toString());
       if (filters.fechaDesde) params.append('fechaDesde', filters.fechaDesde);
       if (filters.fechaHasta) params.append('fechaHasta', filters.fechaHasta);
+      if (filters.flujo) params.append('flujo', filters.flujo);
+      if (filters.areaId !== undefined) params.append('areaId', filters.areaId.toString());
+      if (filters.mes) params.append('mes', filters.mes);
       if (filters.page !== undefined) params.append('page', filters.page.toString());
       if (filters.pageSize !== undefined) params.append('pageSize', filters.pageSize.toString());
     }
