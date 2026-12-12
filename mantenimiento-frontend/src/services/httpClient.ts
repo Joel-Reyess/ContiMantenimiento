@@ -1,7 +1,6 @@
 import type { ApiResponse } from '@/interfaces';
 import { esErrorDeRed, MENSAJE_ENVIO_ARCHIVO, MENSAJE_SIN_RESPUESTA } from '@/lib/archivos';
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+import { fetchApi } from '@/lib/apiBase';
 
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
@@ -11,11 +10,7 @@ interface RequestOptions {
 }
 
 class HttpClient {
-  private baseUrl: string;
-
-  constructor(baseUrl: string) {
-    this.baseUrl = baseUrl;
-  }
+  // La dirección de la API la resuelve fetchApi (configurada, o la del host de la página si la configurada no responde)
 
   private getToken(): string | null {
     return localStorage.getItem('token');
@@ -91,7 +86,7 @@ class HttpClient {
     }
 
     try {
-      const response = await fetch(`${this.baseUrl}${endpoint}`, config);
+      const response = await fetchApi(endpoint, config);
       return await this.handleResponse<T>(response);
     } catch (error) {
       console.error('Error en la petición:', error);
@@ -134,7 +129,7 @@ class HttpClient {
     }
 
     try {
-      const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      const response = await fetchApi(endpoint, {
         method,
         headers,
         body: formData
@@ -170,5 +165,5 @@ class HttpClient {
   }
 }
 
-export const httpClient = new HttpClient(API_BASE_URL);
+export const httpClient = new HttpClient();
 export default httpClient;

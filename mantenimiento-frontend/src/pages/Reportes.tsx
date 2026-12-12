@@ -26,6 +26,7 @@ import { getFullImageUrl } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { BotonExportar } from '@/components/excel/BotonExportar';
 import { excelService } from '@/services/excelService';
+import { apiBase as apiBaseEnUso } from '@/lib/apiBase';
 
 interface FiltersState {
   busqueda: string;
@@ -323,7 +324,7 @@ export function ReportesPage() {
   const renderDetalle = () => {
     if (!detalle) return null;
 
-    const apiBase = import.meta.env.VITE_API_URL || '';
+    const apiBase = apiBaseEnUso();
     const evidenceBase = apiBase && apiBase.includes('http') ? apiBase.replace(/\/api\/?$/, '') : '';
 
     const buildEvidenceUrl = (url?: string) => {

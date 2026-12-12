@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { apiBase } from '@/lib/apiBase';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -66,8 +67,10 @@ export const getFullImageUrl = (url?: string) => {
   if (!url) return '';
   if (url.startsWith('http') || url.startsWith('data:')) return url;
   
-  // Intentamos obtener la base URL del backend desde el entorno.
-  let apiUrl = import.meta.env.VITE_API_URL;
+  // Base del backend: la dirección de la API en uso (la configurada, o la del host de la página si la configurada no
+  // respondió; ver lib/apiBase)
+  let apiUrl = apiBase();
+  if (!/^https?:\/\//i.test(apiUrl)) apiUrl = '';
   
   if (!apiUrl) {
     const origin = window.location.origin;

@@ -1,8 +1,7 @@
 import httpClient from './httpClient';
 import type { ApiResponse } from '@/interfaces';
 import { esErrorDeRed, MENSAJE_SIN_RESPUESTA } from '@/lib/archivos';
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+import { fetchApi } from '@/lib/apiBase';
 
 /** Módulos que se pueden importar (los que se exportan son más; ver ExcelExportService en el backend) */
 export type EntidadImportable = 'vehiculos' | 'equipos-electricos' | 'inventario' | 'areas' | 'prefijos' | 'usuarios';
@@ -58,7 +57,7 @@ async function descargar(endpoint: string, nombrePorDefecto: string): Promise<vo
   const token = localStorage.getItem('token');
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    response = await fetchApi(endpoint, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
   } catch (err) {
