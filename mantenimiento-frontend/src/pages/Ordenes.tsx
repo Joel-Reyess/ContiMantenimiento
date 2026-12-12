@@ -52,6 +52,7 @@ import type { ChecklistItem as ChecklistTemplateItem } from '@/services/checklis
 import { useAuth } from '@/contexts/AuthContext';
 import { BotonExportar } from '@/components/excel/BotonExportar';
 import { excelService } from '@/services/excelService';
+import { apiBase as apiBaseEnUso } from '@/lib/apiBase';
 
 interface FiltersState {
   busqueda: string;
@@ -256,7 +257,7 @@ export function OrdenesPage() {
   const buildImageUrl = (url?: string) => {
     if (!url) return '';
     if (url.startsWith('http')) return url;
-    const apiBase = import.meta.env.VITE_API_URL || '';
+    const apiBase = apiBaseEnUso();
     const base = apiBase && apiBase.includes('http') ? apiBase.replace(/\/api\/?$/, '') : '';
     if (base) return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
     try {
@@ -952,7 +953,7 @@ export function OrdenesPage() {
     const buildUrl = (url?: string) => {
       if (!url) return '';
       if (url.startsWith('http')) return url;
-      const apiBase = import.meta.env.VITE_API_URL || '';
+      const apiBase = apiBaseEnUso();
       const base = apiBase && apiBase.includes('http') ? apiBase.replace(/\/api\/?$/, '') : '';
       if (base) return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
       // fallback: if running on 5173, try 5110

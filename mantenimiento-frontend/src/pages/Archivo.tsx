@@ -10,6 +10,7 @@ import { useAllowedTipoVehiculo } from '@/hooks/useAllowedTipoVehiculo';
 
 import { VolverConfiguracion } from '@/components/configuracion/VolverConfiguracion';
 import { useAuth } from '@/contexts/AuthContext';
+import { apiBase as apiBaseEnUso } from '@/lib/apiBase';
 export function ArchivoPage() {
   const { confirmar, pedirTexto } = useConfirm();
   const { hasRole } = useAuth();
@@ -88,7 +89,7 @@ export function ArchivoPage() {
     }
   };
 
-  const apiBase = import.meta.env.VITE_API_URL || '';
+  const apiBase = apiBaseEnUso();
   const buildFileUrl = (url: string) => {
     if (!url) return '';
     if (url.startsWith('http')) return url;
