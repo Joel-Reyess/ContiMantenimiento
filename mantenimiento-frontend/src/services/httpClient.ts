@@ -124,7 +124,8 @@ class HttpClient {
     return this.request<T>(endpoint, { method: 'DELETE' });
   }
 
-  async uploadFile<T>(endpoint: string, formData: FormData): Promise<ApiResponse<T>> {
+  /** Envía un formulario con archivos (POST por defecto; PUT para editar, p. ej. pólizas) */
+  async uploadFile<T>(endpoint: string, formData: FormData, method: 'POST' | 'PUT' = 'POST'): Promise<ApiResponse<T>> {
     const token = this.getToken();
     const headers: Record<string, string> = {};
 
@@ -134,7 +135,7 @@ class HttpClient {
 
     try {
       const response = await fetch(`${this.baseUrl}${endpoint}`, {
-        method: 'POST',
+        method,
         headers,
         body: formData
       });

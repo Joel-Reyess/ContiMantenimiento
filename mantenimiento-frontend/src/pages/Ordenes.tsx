@@ -59,6 +59,10 @@ interface FiltersState {
   prioridad?: string;
   /** OT-37: '' = todas, 'Contenedor' o 'Electrico' */
   flujo?: string;
+  /** Versión 2: '' = todos, 'Preventivo' o 'Correctivo' */
+  tipo?: string;
+  /** Versión 2: solo órdenes con solicitud de refacción */
+  conRefaccion?: boolean;
 }
 
 const opcionesFlujo = [
@@ -422,9 +426,24 @@ export function OrdenesPage() {
     }
   }, [detalle]);
 
-  const loadOrdenes = async () => {
-    setLoading(true);
-    setError('');
+  /**
+   * silencioso: refresco tras un cambio del panel o una acción, sin spinner de pantalla completa y sin desmontar el
+   * detalle ya cargado (si no, se pierde lo que no se ha guardado: fotos en cola de reintento, la observación de una
+   * falla, la validación a medio llenar). Si el refresco falla, se avisa y se conserva lo que se ve.
+   */
+  const loadOrdenes = async (silencioso = false) => {
+    const enSilencio = silencioso && (!ordenId || detalle?.id === ordenId);
+    const fallo = (mensaje: string, limpiar: () => void) => {
+      if (enSilencio) toast.error(mensaje);
+      else {
+        limpiar();
+        setError(mensaje);
+      }
+    };
+    if (!enSilencio) {
+      setLoading(true);
+      setError('');
+    }
     try {
       if (ordenId) {
         const res = await ordenesService.getById(ordenId);
@@ -454,17 +473,18 @@ export function OrdenesPage() {
             setReporteDetalle(null);
           }
         } else {
-          setDetalle(null);
-          setError(res.message || 'No se pudo cargar la orden');
+          fallo(res.message || 'No se pudo cargar la orden', () => setDetalle(null));
         }
       } else if (isMisOrdenes) {
         const res = await ordenesService.getMisOrdenes();
         if (res.success && res.data) {
           const todas = res.data || [];
-          setOrdenes(filters.flujo ? todas.filter((o) => (o.flujo || 'Contenedor') === filters.flujo) : todas);
+          setOrdenes(todas.filter((o) =>
+            (!filters.flujo || (o.flujo || 'Contenedor') === filters.flujo)
+            && (!filters.tipo || (o.tipoMantenimiento || '').toLowerCase() === filters.tipo.toLowerCase())
+            && (!filters.conRefaccion || !!o.conRefaccion)));
         } else {
-          setOrdenes([]);
-          setError(res.message || 'No se pudieron cargar tus ordenes');
+          fallo(res.message || 'No se pudieron cargar tus ordenes', () => setOrdenes([]));
         }
       } else {
         const res = await ordenesService.getAll({
@@ -472,6 +492,8 @@ export function OrdenesPage() {
           estado: filters.estado ? Number(filters.estado) : undefined,
           prioridad: filters.prioridad ? Number(filters.prioridad) : undefined,
           flujo: filters.flujo || undefined,
+          tipoMantenimiento: filters.tipo || undefined,
+          conRefaccion: filters.conRefaccion || undefined,
           page: 1,
           pageSize: 20
         });
@@ -483,17 +505,17 @@ export function OrdenesPage() {
             (Array.isArray(data) ? (data as OrdenTrabajoList[]) : []);
           setOrdenes(items);
         } else {
-          setOrdenes([]);
-          setError(res.message || 'No se pudo cargar la lista de ordenes');
+          fallo(res.message || 'No se pudo cargar la lista de ordenes', () => setOrdenes([]));
         }
       }
     } catch (err) {
       console.error(err);
-      setError('No se pudo conectar con el servicio de ordenes');
-      setOrdenes([]);
-      setDetalle(null);
+      fallo('No se pudo conectar con el servicio de ordenes', () => {
+        setOrdenes([]);
+        setDetalle(null);
+      });
     } finally {
-      setLoading(false);
+      if (!enSilencio) setLoading(false);
     }
   };
 
@@ -681,7 +703,7 @@ export function OrdenesPage() {
     if (flujoInicial.current) { flujoInicial.current = false; return; }
     if (!ordenId) loadOrdenes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.flujo]);
+  }, [filters.flujo, filters.tipo, filters.conRefaccion]);
 
   const resetFilters = () => {
     setFilters({ busqueda: '' });
@@ -710,7 +732,7 @@ export function OrdenesPage() {
       }
       if (result === false) return false;
       if (opciones.exito) toast.exito(opciones.exito);
-      await loadOrdenes();
+      await loadOrdenes(true);
       return true;
     } catch (err) {
       console.error(err);
@@ -987,7 +1009,7 @@ export function OrdenesPage() {
           <PanelFlujo
             ordenId={detalle.id}
             onTerminar={abrirCompletar}
-            onCambio={() => { setVersionFlujo((v) => v + 1); void loadOrdenes(); }}
+            onCambio={() => { setVersionFlujo((v) => v + 1); void loadOrdenes(true); }}
             version={`${detalle.estado}-${detalle.tecnicoAsignadoId ?? ''}`}
             bloqueoTerminar={bloqueoTerminar}
             onFlujo={(f) => setFlujoOrden(f)}
@@ -1687,7 +1709,7 @@ export function OrdenesPage() {
           </Modal>
 
           <div className="flex flex-wrap gap-2 mt-4">
-            <Button variant="outline" onClick={loadOrdenes} className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => void loadOrdenes()} className="flex items-center gap-2">
               <RefreshCcw className="h-4 w-4" />
               Actualizar
             </Button>
@@ -1732,9 +1754,14 @@ export function OrdenesPage() {
               {/* OT-37: tipo de flujo y de equipo en la esquina superior derecha */}
               <div className="flex flex-col items-end" style={{ gap: 6, marginLeft: 'auto', maxWidth: '100%' }}>
                 <EtiquetaFlujo flujo={orden.flujo} tipo={orden.vehiculoTipo} />
-                <Badge variant={(orden.prioridad === Prioridad.Alta || orden.prioridad === Prioridad.Urgente) ? 'alta' : 'default'}>
-                  {orden.estadoNombre || EstadoOrdenNombres[orden.estado]}
+                <Badge variant={(orden.prioridad === Prioridad.Alta || orden.prioridad === Prioridad.Urgente) ? 'alta' : 'default'} data-testid="estado-orden-lista">
+                  {(orden.flujo === 'Electrico' && orden.estadoFlujo) || orden.estadoNombre || EstadoOrdenNombres[orden.estado]}
                 </Badge>
+                {orden.conRefaccion && (
+                  <span className="rounded-full text-xs font-semibold text-white" style={{ padding: '1px 8px', backgroundColor: '#7a3db8' }} data-testid="orden-con-refaccion">
+                    Con refacción
+                  </span>
+                )}
               </div>
             </div>
           </Card>
@@ -1796,6 +1823,29 @@ export function OrdenesPage() {
               </Button>
             );
           })}
+          {/* Versión 2: tipo de mantenimiento y órdenes con solicitud de refacción */}
+          <Select
+            aria-label="Tipo de mantenimiento"
+            data-testid="filtro-tipo-orden"
+            style={{ minWidth: 200 }}
+            value={filters.tipo || ''}
+            onChange={(value) => setFilters((prev) => ({ ...prev, tipo: value }))}
+            options={[
+              { value: '', label: 'Preventivas y correctivas' },
+              { value: 'Preventivo', label: 'Preventivas' },
+              { value: 'Correctivo', label: 'Correctivas' }
+            ]}
+          />
+          <label className="flex items-center text-sm text-continental-black" style={{ gap: 8, marginBottom: 0, fontWeight: 500 }}>
+            <input
+              type="checkbox"
+              checked={!!filters.conRefaccion}
+              onChange={(e) => setFilters((prev) => ({ ...prev, conRefaccion: e.target.checked }))}
+              style={{ width: 18, height: 18, minHeight: 0, padding: 0 }}
+              data-testid="filtro-con-refaccion"
+            />
+            Con solicitud de refacción
+          </label>
         </div>
       )}
 
@@ -1849,7 +1899,7 @@ export function OrdenesPage() {
                 <Plus className="h-4 w-4" />
                 Nuevo reporte
               </Button>
-              <Button variant="outline" onClick={loadOrdenes}>
+              <Button variant="outline" onClick={() => void loadOrdenes()}>
                 <RefreshCcw className="h-4 w-4" />
                 Actualizar
               </Button>

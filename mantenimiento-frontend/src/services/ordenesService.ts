@@ -36,6 +36,8 @@ export interface OrdenFilters {
   busqueda?: string;
   /** OT-37: 'Contenedor' | 'Electrico' (sin valor = todas) */
   flujo?: string;
+  /** Equipos eléctricos (versión 2): solo órdenes con solicitud de refacción */
+  conRefaccion?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -54,6 +56,7 @@ export const ordenesService = {
       if (filters.fechaHasta) params.append('fechaHasta', filters.fechaHasta);
       if (filters.busqueda) params.append('busqueda', filters.busqueda);
       if (filters.flujo) params.append('flujo', filters.flujo);
+      if (filters.conRefaccion) params.append('conRefaccion', 'true');
       if (filters.page !== undefined) params.append('page', filters.page.toString());
       if (filters.pageSize !== undefined) params.append('pageSize', filters.pageSize.toString());
     }

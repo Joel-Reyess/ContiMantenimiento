@@ -54,6 +54,19 @@ public class PreventivoResultado
     public string? Resultado { get; set; }
     [MaxLength(500)]
     public string? Observacion { get; set; }
+    /// <summary>Mal estado: «ReparacionMenor» (se repara en el preventivo) o «RequiereReparacion» (reclasificar a correctivo)</summary>
+    [MaxLength(20)]
+    public string? Salida { get; set; }
+    /// <summary>Validación del Administrador de los ítems intervenidos: Pendiente, Aprobado u Observado</summary>
+    [MaxLength(20)]
+    public string? EstadoValidacion { get; set; }
+    [MaxLength(500)]
+    public string? ObservacionValidacion { get; set; }
+    public DateTime? FechaValidacion { get; set; }
+    /// <summary>Respuesta del taller a la observación del Administrador</summary>
+    [MaxLength(500)]
+    public string? RespuestaTaller { get; set; }
+    public DateTime? FechaRespuesta { get; set; }
 }
 
 /// <summary>Documento de entrega firmado (JPG, PNG o PDF; hasta 3 por orden, 10 MB cada uno). Una vez cargado no se modifica.</summary>

@@ -221,6 +221,30 @@ public class OrdenTrabajo
     [MaxLength(500)]
     public string? MotivoReclasificacion { get; set; }
 
+    // ===== Flujo eléctrico versión 2 (04-dic, EQE-24 a EQE-32) =====
+    /// <summary>La entrega la aprobó el Administrador en lugar del Líder (con motivo)</summary>
+    public bool AprobadaPorAdmin { get; set; }
+    [MaxLength(500)]
+    public string? MotivoAprobacionAdmin { get; set; }
+    /// <summary>Entrega aprobada: la orden pasó a En validación (preventivo, o correctivo que pidió pieza)</summary>
+    public DateTime? FechaEnValidacion { get; set; }
+    /// <summary>Correctivo con pieza: aprobación final del Administrador (cierra la orden)</summary>
+    public DateTime? FechaAprobacionFinal { get; set; }
+    public int? AprobacionFinalPorId { get; set; }
+    /// <summary>Preventivo rechazado definitivamente por el Administrador (sin orden de pago ni descuento)</summary>
+    public DateTime? FechaRechazoDefinitivo { get; set; }
+    [MaxLength(500)]
+    public string? MotivoRechazoDefinitivo { get; set; }
+    /// <summary>Garantía: el Administrador marcó la cobertura («reparado o cubierto por la empresa»)</summary>
+    public DateTime? FechaGarantia { get; set; }
+    public int? GarantiaPorId { get; set; }
+    [MaxLength(300)]
+    public string? NotaGarantia { get; set; }
+    /// <summary>Preventivo anticipado o adicional: la autorización con que se inició</summary>
+    public int? SolicitudPreventivoId { get; set; }
+    /// <summary>Último recordatorio al Administrador de ítems observados sin respuesta del taller (cada 3 días)</summary>
+    public DateTime? UltimoAvisoValidacion { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
 

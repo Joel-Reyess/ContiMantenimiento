@@ -247,6 +247,12 @@ export function VehiculosPage() {
     return [{ value: '', label: 'Todos los tipos' }, ...filteredTipos];
   }, [tiposVehiculo, loadingTipos, allowedTipoIds]);
 
+  // El filtro de tipo de Flota no ofrece los tipos eléctricos (no salen en esta lista)
+  const tipoFiltroOptions = useMemo(
+    () => tipoOptions.filter((t) => !tiposElectricos.has(t.value)),
+    [tipoOptions, tiposElectricos]
+  );
+
   // Solo los prefijos de los tipos que el usuario puede ver
   const prefijoFilterOptions = useMemo(
     () => [
@@ -313,11 +319,13 @@ export function VehiculosPage() {
     setSelectedIds(new Set());
     try {
       // FLT-10: sin pestañas Contenedores/Tuggers; el tipo se filtra solo con el selector de tipo
+      // Versión 2 (EQE-22): Flota es solo de contenedores; los eléctricos viven en «Vehículos Eléctricos»
       const res = await vehiculosService.getAll({
         busqueda: f.busqueda || undefined,
         tipo: f.tipo ? Number(f.tipo) : undefined,
         areaId: f.areaId ? Number(f.areaId) : undefined,
         prefijo: f.prefijo || undefined,
+        flujo: 'Contenedor',
         page: page,
         pageSize: 100 // Request more items to handle client-side filtering if needed
       });
@@ -763,7 +771,7 @@ export function VehiculosPage() {
           />
         </div>
         <Select
-          options={tipoOptions}
+          options={tipoFiltroOptions}
           value={filters.tipo || ''}
           onChange={(value) => setFilters((prev) => ({ ...prev, tipo: value }))}
         />

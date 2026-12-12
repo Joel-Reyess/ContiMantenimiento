@@ -40,7 +40,8 @@ public class VehiculoService
         int pageSize = 10,
         TipoVehiculoEnum? excluirTipo = null,
         string? prefijo = null,
-        int? areaLiderElectricos = null)
+        int? areaLiderElectricos = null,
+        string? flujo = null)
     {
         // Los filtros viven en VehiculoFiltros: la exportación a Excel de "lo que estoy viendo" usa los mismos
         var query = VehiculoFiltros.Aplicar(_db,
@@ -55,7 +56,8 @@ public class VehiculoService
                 Busqueda = busqueda,
                 ExcluirTipo = excluirTipo,
                 Prefijo = prefijo,
-                AreaLiderElectricos = areaLiderElectricos
+                AreaLiderElectricos = areaLiderElectricos,
+                Flujo = flujo
             });
 
         var totalItems = await query.CountAsync();

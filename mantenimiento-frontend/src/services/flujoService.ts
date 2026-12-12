@@ -1,5 +1,6 @@
 import httpClient from './httpClient';
 import type { ApiResponse } from '@/interfaces';
+import type { DocumentoOrden, EstadoValidacion, FotoEvidencia, GarantiaOrden, RefaccionOrden, SalidaMalEstado } from './ordenElectricaService';
 
 /** Flujo de 7 etapas y Zona de Transición (PDF 23-oct-2026) */
 
@@ -9,11 +10,13 @@ export type EstadoEtapa = 'completada' | 'pendiente' | 'rechazada' | 'bloqueada'
 export interface EtapaFlujo {
   clave:
     | 'REPORTE' | 'INSPECCION' | 'TRASLADO' | 'SELECCION' | 'TALLER' | 'TRASLADO_RETORNO' | 'VALIDACION' | 'DISPONIBLE'
-    // Flujo de equipos eléctricos (versión final 22-nov): correctivo REPORTE › ACEPTACION › INSPECCION_PREVIA ›
-    // REPARACION › PRUEBAS › TRASLADO_AREA (traslado y firma) › LIBERACION › DISPONIBLE; preventivo INICIO ›
-    // TRASLADO_TALLER › CHECKLIST › TRASLADO_AREA › LIBERACION › COMPLETADO
+    // Flujo de equipos eléctricos, versión 2 (04-dic): correctivo REPORTE › ACEPTACION › INSPECCION_PREVIA ›
+    // REPARACION (bloqueada «Espera refacción») › PRUEBAS › TRASLADO_AREA › APROBACION_ENTREGA › DISPONIBLE ›
+    // [APROBACION_FINAL si se pidió pieza]; preventivo INICIO › TRASLADO_TALLER › CHECKLIST › TRASLADO_AREA ›
+    // APROBACION_ENTREGA › VALIDACION › ORDEN_PAGO. LIBERACION y COMPLETADO quedan de la versión anterior.
     | 'ACEPTACION' | 'INSPECCION_PREVIA' | 'REPARACION' | 'PRUEBAS' | 'TRASLADO_AREA' | 'LIBERACION'
-    | 'INICIO' | 'TRASLADO_TALLER' | 'CHECKLIST' | 'COMPLETADO';
+    | 'INICIO' | 'TRASLADO_TALLER' | 'CHECKLIST' | 'COMPLETADO'
+    | 'APROBACION_ENTREGA' | 'ORDEN_PAGO' | 'APROBACION_FINAL';
   nombre: string;
   estado: EstadoEtapa;
   etiqueta?: string;
@@ -57,7 +60,7 @@ export type AccionFlujo =
   /** Reporte 6: vista previa de la etapa SELECCIÓN y reasignación (Administrador y Gerente) */
   | 'verSeleccion'
   | 'reasignarProveedor'
-  // Flujo de equipos eléctricos (versión final: el Líder solo firma el documento físico; el técnico registra la firma)
+  // Flujo de equipos eléctricos (versión 2, 04-dic: el Líder aprueba la entrega desde su cuenta)
   | 'aceptarElectrico'
   | 'cancelarElectrico'
   | 'reasignarElectrico'
@@ -69,9 +72,28 @@ export type AccionFlujo =
   | 'checklistPreventivo'
   | 'reclasificarCorrectivo'
   | 'confirmarTrasladoArea'
+  /** Versión anterior (22-nov): ya no vienen del servidor */
   | 'liberarEquipo'
   | 'subirDocumentoEntrega'
-  | 'imprimirFormatoEntrega';
+  | 'imprimirFormatoEntrega'
+  // Versión 2 (04-dic)
+  /** En reparación: el técnico solicita una pieza (la orden pasa a En espera de refacción) */
+  | 'solicitarRefaccion'
+  /** Fotos del antes y del después (técnico responsable, con el equipo en el taller) */
+  | 'subirEvidencia'
+  /** Líder del área: aprueba o rechaza (con motivo) la entrega desde su cuenta */
+  | 'aprobarEntrega'
+  | 'rechazarEntrega'
+  /** Administrador: aprueba la entrega en lugar del Líder (motivo obligatorio) */
+  | 'aprobarEntregaAdmin'
+  /** Administrador: valida los ítems intervenidos del preventivo y lo aprueba (orden de pago) */
+  | 'validarPreventivo'
+  | 'rechazoDefinitivo'
+  /** Taller (técnico o Encargado): responde los ítems observados */
+  | 'responderObservacion'
+  /** Administrador: aprobación final del correctivo que pidió pieza */
+  | 'aprobacionFinal'
+  | 'marcarGarantia';
 
 /** Opción simple (Líderes del área, técnicos de la empresa) */
 export interface OpcionElectrico {
@@ -95,6 +117,25 @@ export interface FallaDiagnostico {
   observacionResolucion?: string;
   registradaPor?: string;
   fecha: string;
+  /** Fotos del antes y del después de esta falla */
+  fotos?: FotoEvidencia[];
+}
+
+/** Actividad del checklist preventivo con su resultado, salida, validación y fotos */
+export interface ActividadResultado {
+  id: number;
+  numero: string;
+  descripcion: string;
+  resultado?: 'Bueno' | 'Malo' | null;
+  observacion?: string;
+  /** Mal estado: Reparación menor o Requiere reparación */
+  salida?: SalidaMalEstado | null;
+  /** Validación del Administrador de los ítems intervenidos */
+  estadoValidacion?: EstadoValidacion | null;
+  observacionValidacion?: string;
+  respuestaTaller?: string;
+  fechaRespuesta?: string;
+  fotos?: FotoEvidencia[];
 }
 
 /** Datos propios del flujo de equipos eléctricos en el seguimiento de la orden */
@@ -115,15 +156,15 @@ export interface ElectricoInfo {
   codigoFallaEncontrado?: boolean;
   codigoFalla?: string;
   codigoFallaResuelto?: boolean;
-  /** Firma del Líder registrada y equipo liberado (por el técnico) */
+  /** Entrega aprobada (versión 2: por el Líder desde su cuenta o por el Administrador con motivo) y equipo Operativo */
   fechaAprobacionEntrega?: string;
-  /** Técnico que registró la firma del Líder y liberó el equipo */
+  /** Quién aprobó la entrega (versión anterior: técnico que registró la firma) */
   aproboEntrega?: string;
-  /** Líder del área que firmó el documento físico */
+  /** Líder del área que aprobó (versión anterior: el que firmó el documento físico) */
   liderFirma?: string;
   fechaDocumentoEntrega?: string;
-  /** Pendiente de aceptación, Aceptada, por ingresar, Inspección previa, En reparación, En pruebas, Por firmar,
-   *  Liberada, pendiente de documento, Disponible, En proceso, Completado, Cancelada */
+  /** Pendiente de aceptación, Aceptada por ingresar, Inspección previa, En reparación, En espera de refacción,
+   *  En pruebas, En proceso, Por aprobar entrega, Disponible, En validación, Completado, Rechazado, Cancelada */
   estadoOrden?: string;
   /** Síntoma con el que se reportó (catálogo: Código/error, No prende...) */
   tipoReporte?: string;
@@ -139,9 +180,40 @@ export interface ElectricoInfo {
   /** Técnicos de la empresa para reasignar (solo el Administrador) */
   tecnicos?: OpcionElectrico[];
   documentos: { id: number; url: string; nombreArchivo: string; tipoContenido?: string; tamano: number; subidoPor?: string; fecha: string }[];
-  checklist: { numero: number; nombre: string; actividades: { id: number; numero: string; descripcion: string; resultado?: 'Bueno' | 'Malo' | null; observacion?: string }[] }[];
+  checklist: { numero: number; nombre: string; actividades: ActividadResultado[] }[];
   activas: number;
   capacidad: number;
+
+  // ===== Versión 2 (04-dic) =====
+  /** La entrega la aprobó el Administrador en lugar del Líder */
+  aprobadaPorAdmin?: boolean;
+  motivoAprobacionAdmin?: string;
+  fechaEnValidacion?: string;
+  /** Correctivo que pidió pieza: requiere la aprobación final del Administrador */
+  requiereAprobacionFinal?: boolean;
+  fechaAprobacionFinal?: string;
+  aproboFinal?: string;
+  fechaRechazoDefinitivo?: string;
+  motivoRechazoDefinitivo?: string;
+  /** Encargado del taller (contacto) */
+  encargado?: string;
+  telefonoEncargado?: string;
+  /** Montos de la póliza: solo Administrador y Encargado del taller */
+  verMontos?: boolean;
+  cuotaPreventivo?: number;
+  areaPoliza?: string;
+  montoOrdenPago?: number;
+  folioOrdenPago?: string;
+  refacciones?: RefaccionOrden[];
+  documentosOrden?: DocumentoOrden[];
+  /** Días que lleva la orden en espera de refacción */
+  diasEnEspera?: number;
+  garantia?: GarantiaOrden;
+  itemsIntervenidos?: number;
+  itemsAprobados?: number;
+  itemsObservados?: number;
+  folioReporte?: string;
+  area?: string;
 }
 
 export interface Flujo {

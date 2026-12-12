@@ -46,6 +46,10 @@ public static class HoraLocal
 
     /// <summary>Ahora, en la hora de la operación</summary>
     public static DateTime Ahora => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _zona);
+
+    /// <summary>Hora de la operación (sin zona) a UTC, p. ej. el inicio de un día o de un mes para filtrar</summary>
+    public static DateTime AUtc(DateTime local) =>
+        TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), _zona);
 }
 
 /// <summary>Escribe las fechas en UTC con "Z" y lee las que traen zona convirtiéndolas a UTC (ver <see cref="HoraLocal"/>)</summary>

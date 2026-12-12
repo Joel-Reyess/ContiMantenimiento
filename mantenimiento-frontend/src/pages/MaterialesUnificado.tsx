@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Package, Plus, CheckCircle, XCircle, Loader2, RefreshCcw, Search, AlertTriangle, Warehouse, Check, Upload, Trash2 } from 'lucide-react';
+import { Package, Plus, CheckCircle, XCircle, Loader2, RefreshCcw, Search, AlertTriangle, Warehouse, Check, Upload, Trash2, Pencil } from 'lucide-react';
 import {
   Alert,
   AlertDescription,
@@ -21,6 +21,8 @@ import {
 import { refaccionesService } from '@/services/refaccionesService';
 import { ordenesService } from '@/services/ordenesService';
 import { consumiblesService } from '@/services';
+import { DESTINOS_INVENTARIO, textoDestino } from '@/services/consumiblesService';
+import { empresasService, type Empresa } from '@/services/empresasService';
 import type { SolicitudRefaccion } from '@/services/refaccionesService';
 import type { Consumible } from '@/services';
 import { cn } from '@/lib/utils';
@@ -50,6 +52,19 @@ interface FormState {
   stockMaximo?: number;
   costoUnitario: number;
   activo: boolean;
+  /** Versión 2 (EQE-25): '0' = Continental o el id de la empresa; destino '' = general */
+  propietario: string;
+  destino: string;
+}
+
+/** Edición de un material: datos generales, propietario y destino (EQE-25) */
+interface EditarMaterialForm {
+  nombre: string;
+  categoria: string;
+  unidad: string;
+  stockMinimo: string;
+  propietario: string;
+  destino: string;
 }
 
 interface CrearRefaccionForm {
@@ -79,6 +94,10 @@ export function MaterialesUnificadoPage() {
   const [loadingStock, setLoadingStock] = useState(true);
   const [q, setQ] = useState('');
   const [soloBajoStock, setSoloBajoStock] = useState(false);
+  const [destinoFiltro, setDestinoFiltro] = useState('');
+  const [empresas, setEmpresas] = useState<Empresa[]>([]);
+  const [editando, setEditando] = useState<Consumible | null>(null);
+  const [editForm, setEditForm] = useState<EditarMaterialForm>({ nombre: '', categoria: '', unidad: '', stockMinimo: '0', propietario: '0', destino: '' });
   const [showCreate, setShowCreate] = useState(false);
   const [showAdjust, setShowAdjust] = useState<Consumible | null>(null);
   const [savingStock, setSavingStock] = useState(false);
@@ -103,6 +122,8 @@ export function MaterialesUnificadoPage() {
     stockMaximo: undefined,
     costoUnitario: 0,
     activo: true,
+    propietario: '0',
+    destino: '',
   });
   const [ajuste, setAjuste] = useState<{ tipo: 'ajuste+' | 'ajuste-'; cantidad: number; comentario: string }>({
     tipo: 'ajuste+',
@@ -132,7 +153,7 @@ export function MaterialesUnificadoPage() {
   const loadStock = async () => {
     try {
       setLoadingStock(true);
-      const resp = await consumiblesService.getAll({ bajoStock: soloBajoStock, q: q.trim() || undefined });
+      const resp = await consumiblesService.getAll({ bajoStock: soloBajoStock, q: q.trim() || undefined, destino: destinoFiltro || undefined });
       if (resp.success && resp.data) setItems(resp.data as Consumible[]);
       else setItems([]);
     } catch (err) {
@@ -172,7 +193,65 @@ export function MaterialesUnificadoPage() {
   useEffect(() => {
     loadStock();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [soloBajoStock]);
+  }, [soloBajoStock, destinoFiltro]);
+
+  // Propietario del material: Continental o una empresa proveedora (solo quien da de alta o edita)
+  useEffect(() => {
+    if (!puedeGestionarStock) return;
+    void empresasService.getAll().then((r) => { if (r.success && r.data) setEmpresas(r.data); });
+  }, [puedeGestionarStock]);
+
+  const opcionesPropietario = useMemo(
+    () => [{ value: '0', label: 'Continental' }, ...empresas.filter((e) => e.activo).map((e) => ({ value: String(e.id), label: e.nombre }))],
+    [empresas]
+  );
+
+  const abrirEditar = (c: Consumible) => {
+    setErrorStock('');
+    setEditando(c);
+    setEditForm({
+      nombre: c.nombre,
+      categoria: c.categoria || '',
+      unidad: c.unidad,
+      stockMinimo: String(c.stockMinimo ?? 0),
+      propietario: c.propietarioEmpresaId ? String(c.propietarioEmpresaId) : '0',
+      destino: c.destino || ''
+    });
+  };
+
+  const guardarEdicion = async () => {
+    if (!editando) return;
+    if (!editForm.nombre.trim()) {
+      setErrorStock('El nombre es obligatorio');
+      return;
+    }
+    const minimo = Number(editForm.stockMinimo);
+    if (!Number.isFinite(minimo) || minimo < 0) {
+      setErrorStock('El stock mínimo no es válido');
+      return;
+    }
+    setSavingStock(true);
+    setErrorStock('');
+    try {
+      const resp = await consumiblesService.update(editando.id, {
+        nombre: editForm.nombre.trim(),
+        categoria: editForm.categoria.trim(),
+        unidad: editForm.unidad.trim() || 'pieza',
+        stockMinimo: minimo,
+        propietarioEmpresaId: Number(editForm.propietario) || 0,
+        destino: editForm.destino
+      });
+      if (resp.success) {
+        toast.exito(`${editForm.nombre.trim()} actualizado`);
+        setEditando(null);
+        loadStock();
+      } else setErrorStock(resp.message || 'No se pudo guardar');
+    } catch {
+      setErrorStock('Error al guardar');
+    } finally {
+      setSavingStock(false);
+    }
+  };
 
   // Filter stock by tipo
   const filteredStock = useMemo(() => {
@@ -248,7 +327,9 @@ export function MaterialesUnificadoPage() {
         stockMinimo: Number(form.stockMinimo) || 0,
         stockMaximo: form.stockMaximo !== undefined ? Number(form.stockMaximo) || 0 : undefined,
         costoUnitario: Number(form.costoUnitario) || 0,
-        activo: form.activo
+        activo: form.activo,
+        propietarioEmpresaId: Number(form.propietario) || 0,
+        destino: form.destino
       });
       if (resp.success) {
         setShowCreate(false);
@@ -263,6 +344,8 @@ export function MaterialesUnificadoPage() {
           stockMaximo: undefined,
           costoUnitario: 0,
           activo: true,
+          propietario: '0',
+          destino: '',
         });
         loadStock();
       } else setErrorStock(resp.message || 'No se pudo crear');
@@ -490,6 +573,18 @@ export function MaterialesUnificadoPage() {
               />
             </div>
             <div className="flex flex-wrap gap-2">
+              <Select
+                aria-label="Destino"
+                data-testid="filtro-destino"
+                value={destinoFiltro}
+                onChange={setDestinoFiltro}
+                options={[
+                  { value: '', label: 'Todos los destinos' },
+                  { value: 'Contenedor', label: 'Contenedores' },
+                  { value: 'Electrico', label: 'Equipos eléctricos' },
+                  { value: 'General', label: 'General' }
+                ]}
+              />
               <Button
                 variant="outline"
                 onClick={() => setSoloBajoStock((v) => !v)}
@@ -542,6 +637,8 @@ export function MaterialesUnificadoPage() {
                     <th className="px-4 py-3 text-left font-semibold text-continental-black">Codigo</th>
                     <th className="px-4 py-3 text-left font-semibold text-continental-black">Nombre</th>
                     <th className="px-4 py-3 text-left font-semibold text-continental-black">Categoria</th>
+                    <th className="px-4 py-3 text-left font-semibold text-continental-black">Propietario</th>
+                    <th className="px-4 py-3 text-left font-semibold text-continental-black">Destino</th>
                     <th className="px-4 py-3 text-left font-semibold text-continental-black">Unidad</th>
                     <th className="px-4 py-3 text-left font-semibold text-continental-black">Stock</th>
                     <th className="px-4 py-3 text-left font-semibold text-continental-black">Min</th>
@@ -557,6 +654,8 @@ export function MaterialesUnificadoPage() {
                         <td className="px-4 py-3 font-semibold text-continental-black">{c.codigo}</td>
                         <td className="px-4 py-3 text-continental-gray-1">{c.nombre}</td>
                         <td className="px-4 py-3 text-continental-gray-1">{c.categoria || 'N/D'}</td>
+                        <td className="px-4 py-3 text-continental-gray-1" data-testid="propietario-material">{c.propietario || 'Continental'}</td>
+                        <td className="px-4 py-3 text-continental-gray-1" data-testid="destino-material">{textoDestino(c.destino)}</td>
                         <td className="px-4 py-3 text-continental-gray-1">{c.unidad}</td>
                         <td className="px-4 py-3 text-continental-black">{c.stockActual}</td>
                         <td className="px-4 py-3 text-continental-gray-1">{c.stockMinimo}</td>
@@ -579,6 +678,11 @@ export function MaterialesUnificadoPage() {
                                 Ajustar
                               </Button>
                             )}
+                            {puedeGestionarStock && (
+                              <Button size="sm" variant="outline" aria-label={`Editar ${c.codigo}`} data-testid="editar-material" onClick={() => abrirEditar(c)}>
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                            )}
                             {canImport && (
                               <Button
                                 size="sm"
@@ -597,7 +701,7 @@ export function MaterialesUnificadoPage() {
                   })}
                   {filteredStock.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-6 text-center text-continental-gray-1">
+                      <td colSpan={10} className="px-4 py-6 text-center text-continental-gray-1">
                         Sin resultados
                       </td>
                     </tr>
@@ -713,11 +817,44 @@ export function MaterialesUnificadoPage() {
               <Input label="Unidad" value={form.unidad} onChange={(e) => setForm((s) => ({ ...s, unidad: e.target.value }))} />
               <Input label="Stock actual" type="number" value={String(form.stockActual)} onChange={(e) => setForm((s) => ({ ...s, stockActual: Number(e.target.value) || 0 }))} />
               <Input label="Stock minimo" type="number" value={String(form.stockMinimo)} onChange={(e) => setForm((s) => ({ ...s, stockMinimo: Number(e.target.value) || 0 }))} />
+              <Select label="Propietario" data-testid="propietario-nuevo" value={form.propietario} options={opcionesPropietario}
+                onChange={(v) => setForm((s) => ({ ...s, propietario: v }))} />
+              <Select label="Destino" data-testid="destino-nuevo" value={form.destino} options={DESTINOS_INVENTARIO}
+                onChange={(v) => setForm((s) => ({ ...s, destino: v }))} />
             </div>
           </div>
           <ModalFooter>
             <Button variant="outline" onClick={() => setShowCreate(false)}>Cancelar</Button>
             <Button onClick={handleCreateStock} disabled={savingStock}>
+              {savingStock ? 'Guardando...' : 'Guardar'}
+            </Button>
+          </ModalFooter>
+        </Modal>
+      )}
+
+      {/* Editar material: datos, propietario y destino (EQE-25) */}
+      {editando && (
+        <Modal isOpen={!!editando} onClose={() => setEditando(null)} title={`Editar material - ${editando.codigo}`}
+          description="El propietario es quien surte el material (Continental o el proveedor); el destino separa el inventario de contenedores y de equipos eléctricos.">
+          <div className="space-y-4" data-testid="ventana-editar-material">
+            {errorStock && <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">{errorStock}</div>}
+            <div className="grid md:grid-cols-2 gap-4">
+              <Input label="Nombre" value={editForm.nombre} onChange={(e) => setEditForm((s) => ({ ...s, nombre: e.target.value }))} />
+              <Input label="Categoria" value={editForm.categoria} onChange={(e) => setEditForm((s) => ({ ...s, categoria: e.target.value }))} />
+              <Input label="Unidad" value={editForm.unidad} onChange={(e) => setEditForm((s) => ({ ...s, unidad: e.target.value }))} />
+              <Input label="Stock minimo" type="number" value={editForm.stockMinimo} onChange={(e) => setEditForm((s) => ({ ...s, stockMinimo: e.target.value }))} />
+              <Select label="Propietario" data-testid="propietario-editar" value={editForm.propietario}
+                options={editForm.propietario !== '0' && !opcionesPropietario.some((o) => o.value === editForm.propietario)
+                  ? [...opcionesPropietario, { value: editForm.propietario, label: editando.propietario || `Empresa ${editForm.propietario}` }]
+                  : opcionesPropietario}
+                onChange={(v) => setEditForm((s) => ({ ...s, propietario: v }))} />
+              <Select label="Destino" data-testid="destino-editar" value={editForm.destino} options={DESTINOS_INVENTARIO}
+                onChange={(v) => setEditForm((s) => ({ ...s, destino: v }))} />
+            </div>
+          </div>
+          <ModalFooter>
+            <Button variant="outline" onClick={() => setEditando(null)}>Cancelar</Button>
+            <Button onClick={() => void guardarEdicion()} disabled={savingStock} data-testid="guardar-material">
               {savingStock ? 'Guardando...' : 'Guardar'}
             </Button>
           </ModalFooter>

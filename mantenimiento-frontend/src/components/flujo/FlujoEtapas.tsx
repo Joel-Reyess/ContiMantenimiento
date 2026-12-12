@@ -1,4 +1,4 @@
-import { Building2, CheckCircle2, ClipboardCheck, ClipboardList, FileSignature, FileText, Gauge, PlayCircle, ShieldCheck, Stethoscope, Truck, Wrench, Search } from 'lucide-react';
+import { BadgeCheck, Building2, CheckCircle2, ClipboardCheck, ClipboardList, FileSignature, FileText, Gauge, PlayCircle, Receipt, ShieldCheck, Stethoscope, Truck, UserCheck, Wrench, Search } from 'lucide-react';
 import type { EstadoEtapa, EtapaFlujo } from '@/services/flujoService';
 
 /** Colores del PDF: verde completada, naranja parpadeante pendiente, rojo rechazada, azul sin espacio o capacidad,
@@ -43,6 +43,10 @@ const ICONO: Record<EtapaFlujo['clave'], typeof FileText> = {
   TRASLADO_TALLER: Truck,
   CHECKLIST: ClipboardList,
   COMPLETADO: CheckCircle2,
+  // Versión 2 (04-dic): el Líder aprueba la entrega desde su cuenta; validación, orden de pago y aprobación final
+  APROBACION_ENTREGA: UserCheck,
+  ORDEN_PAGO: Receipt,
+  APROBACION_FINAL: BadgeCheck,
 };
 
 interface FlujoEtapasProps {

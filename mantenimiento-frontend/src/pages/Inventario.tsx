@@ -3,6 +3,7 @@ import { Plus, Search, AlertTriangle, Check, X } from 'lucide-react';
 import { Button, LoadingCard, useToast } from '@/components/ui';
 import { useAuth } from '@/contexts/AuthContext';
 import { consumiblesService } from '@/services';
+import { textoDestino } from '@/services/consumiblesService';
 import type { Consumible } from '@/services';
 import { cn } from '@/lib/utils';
 
@@ -239,6 +240,8 @@ export function InventarioPage({ modoRefacciones = false, soloConsumibles = fals
                 <th className="px-4 py-3 text-left font-semibold text-continental-black">Codigo</th>
                 <th className="px-4 py-3 text-left font-semibold text-continental-black">Nombre</th>
                 <th className="px-4 py-3 text-left font-semibold text-continental-black">Categoria</th>
+                <th className="px-4 py-3 text-left font-semibold text-continental-black">Propietario</th>
+                <th className="px-4 py-3 text-left font-semibold text-continental-black">Destino</th>
                 <th className="px-4 py-3 text-left font-semibold text-continental-black">Unidad</th>
                 <th className="px-4 py-3 text-left font-semibold text-continental-black">Stock</th>
                 <th className="px-4 py-3 text-left font-semibold text-continental-black">Min</th>
@@ -254,6 +257,8 @@ export function InventarioPage({ modoRefacciones = false, soloConsumibles = fals
                     <td className="px-4 py-3 font-semibold text-continental-black">{c.codigo}</td>
                     <td className="px-4 py-3 text-continental-gray-1">{c.nombre}</td>
                     <td className="px-4 py-3 text-continental-gray-1">{c.categoria || 'N/D'}</td>
+                    <td className="px-4 py-3 text-continental-gray-1">{c.propietario || 'Continental'}</td>
+                    <td className="px-4 py-3 text-continental-gray-1">{textoDestino(c.destino)}</td>
                     <td className="px-4 py-3 text-continental-gray-1">{c.unidad}</td>
                     <td className="px-4 py-3 text-continental-black">{c.stockActual}</td>
                     <td className="px-4 py-3 text-continental-gray-1">{c.stockMinimo}</td>
@@ -282,7 +287,7 @@ export function InventarioPage({ modoRefacciones = false, soloConsumibles = fals
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-6 text-center text-continental-gray-1">
+                  <td colSpan={10} className="px-4 py-6 text-center text-continental-gray-1">
                     Sin resultados
                   </td>
                 </tr>

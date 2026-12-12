@@ -1,7 +1,9 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
-import { LayoutDashboard, Truck, AlertTriangle, Wrench, DollarSign, Settings, FileText, Package, ClipboardList, CheckSquare, Building2, Wallet, Zap } from 'lucide-react';
+import { LayoutDashboard, Truck, AlertTriangle, Wrench, DollarSign, Settings, FileText, Package, ClipboardList, CheckSquare, Building2, Wallet, Zap, ShieldCheck, ClipboardCheck } from 'lucide-react';
+import { usePerfilElectrico } from '@/hooks/usePerfilElectrico';
+import type { PerfilElectrico } from '@/services/electricosService';
 
 interface NavItem {
   label: string;
@@ -12,6 +14,10 @@ interface NavItem {
   ocultarPara?: string[];
   /** Otras rutas en las que esta opción se marca como activa */
   incluye?: string[];
+  /** Versión 2 (04-dic): se oculta al Técnico del flujo eléctrico (Zona de Transición y Archivo técnico; los módulos no se eliminan) */
+  ocultarTecnicoElectrico?: boolean;
+  /** También lo ve quien cumpla esto aunque su rol no esté en roles (p. ej. el Encargado del taller en Pólizas) */
+  tambien?: (perfil: PerfilElectrico) => boolean;
 }
 
 // Módulos que se abren desde Configuración del sistema (requerimiento de navegación)
@@ -19,16 +25,20 @@ const RUTAS_DE_CONFIGURACION = ['/usuarios', '/fallas-imagen', '/gestion-prefijo
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', href: '/dashboard', icon: <LayoutDashboard className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Lider', 'Operador'] },
-  { label: 'Zona de Transición', href: '/recepcion', icon: <ClipboardList className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Tecnico', 'Lider', 'Operador'] },
+  { label: 'Zona de Transición', href: '/recepcion', icon: <ClipboardList className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Tecnico', 'Lider', 'Operador'], ocultarTecnicoElectrico: true },
+  // EQE-31: lo que el usuario tiene que atender (el Operador no tiene pendientes)
+  { label: 'Mis pendientes', href: '/mis-pendientes', icon: <ClipboardCheck className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Lider'], tambien: (p) => p.esTecnicoElectrico || p.esEncargado },
   { label: 'Órdenes de Trabajo', href: '/ordenes', icon: <Wrench className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Tecnico', 'Lider', 'Operador'] },
   { label: 'Inventario y Materiales', href: '/materiales', icon: <Package className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Tecnico'] },
-  { label: 'Archivo Técnico (Planos)', href: '/archivo', icon: <FileText className="h-6 w-6" />, roles: ['Supervisor', 'Tecnico'], ocultarPara: ['SuperUsuario', 'Administrador'] },
+  { label: 'Archivo Técnico (Planos)', href: '/archivo', icon: <FileText className="h-6 w-6" />, roles: ['Supervisor', 'Tecnico'], ocultarPara: ['SuperUsuario', 'Administrador'], ocultarTecnicoElectrico: true },
   { label: 'Control de Pagos', href: '/pagos', icon: <DollarSign className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor'] },
   // Reporte 6 (PRS-01): módulo visible solo para el Administrador del Sistema y el Gerente de Mantenimiento
   { label: 'Presupuesto de Empresas', href: '/presupuesto-empresas', icon: <Wallet className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor'] },
   { label: 'Empresas Proveedoras', href: '/empresas-proveedoras', icon: <Building2 className="h-6 w-6" />, roles: ['Supervisor'], ocultarPara: ['SuperUsuario', 'Administrador'] },
-  // Flujo de equipos eléctricos (montacargas, tuggers y traspaletas): estado y preventivos; el Operador solo consulta
-  { label: 'Equipos eléctricos', href: '/equipos-electricos', icon: <Zap className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Lider', 'Tecnico', 'Operador'] },
+  // Módulo Vehículos Eléctricos (montacargas, tuggers y traspaletas; EQE-22): estado, preventivos y solicitudes; el Operador solo consulta
+  { label: 'Vehículos Eléctricos', href: '/equipos-electricos', icon: <Zap className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Lider', 'Tecnico', 'Operador'] },
+  // EQE-30: pólizas y saldo por área (los montos solo los ven el Administrador y el Encargado del taller)
+  { label: 'Pólizas', href: '/polizas', icon: <ShieldCheck className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador'], tambien: (p) => p.esEncargado },
   { label: 'Flota de Contenedores', href: '/vehiculos', icon: <Truck className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Lider'] },
   { label: 'Reportes de Falla', href: '/reportes', icon: <AlertTriangle className="h-6 w-6" />, roles: ['SuperUsuario', 'Administrador', 'Supervisor', 'Tecnico', 'Operador', 'Lider'] },
   { label: 'Mis Órdenes', href: '/mis-ordenes', icon: <FileText className="h-6 w-6" />, roles: ['Tecnico'] },
@@ -44,9 +54,13 @@ interface SidebarProps {
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const { hasRole } = useAuth();
   const { pathname } = useLocation();
+  const perfil = usePerfilElectrico();
 
   const filteredNavItems = navItems.filter((item) => {
     if (item.ocultarPara && hasRole(item.ocultarPara)) return false;
+    // El técnico del proveedor eléctrico no usa la Zona de Transición ni el Archivo técnico
+    if (item.ocultarTecnicoElectrico && perfil?.esTecnicoElectrico && !hasRole(['SuperUsuario', 'Administrador', 'Supervisor'])) return false;
+    if (item.tambien && perfil && item.tambien(perfil)) return true;
     if (!item.roles) return true;
     return hasRole(item.roles);
   });

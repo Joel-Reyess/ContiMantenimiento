@@ -2,15 +2,35 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import continentalLogo from '@/assets/continental_real.png';
 import { flujoService, type Flujo } from '@/services/flujoService';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getFullImageUrl } from '@/lib/utils';
+import type { FotoEvidencia } from '@/services/ordenElectricaService';
 
 const celda: React.CSSProperties = { padding: '6px 10px', border: '1px solid #999', verticalAlign: 'top', overflowWrap: 'anywhere' };
+const TEXTO_MOMENTO: Record<string, string> = { Antes: 'Antes', Despues: 'Después' };
+
+/** Fotos de una falla o actividad para el anexo (cada una con su momento, quién la subió y cuándo) */
+function FotosAnexo({ fotos }: { fotos: FotoEvidencia[] }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      {fotos.map((f) => (
+        <figure key={f.id} style={{ margin: 0, width: 170, breakInside: 'avoid' }}>
+          <img src={getFullImageUrl(f.url)} alt={`Foto del ${(TEXTO_MOMENTO[f.momento ?? ''] ?? '').toLowerCase()}`}
+            style={{ width: 170, height: 128, objectFit: 'cover', border: '1px solid #999' }} />
+          <figcaption style={{ fontSize: 10 }}>
+            <strong>{TEXTO_MOMENTO[f.momento ?? ''] ?? 'Foto'}</strong>{f.subidoPor ? ` · ${f.subidoPor}` : ''} · {formatDateTime(f.fecha)}
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
 
 /**
- * Formato de entrega imprimible del flujo de equipos eléctricos (EQE-08, versión final 22-nov): datos del equipo y de
- * la orden, tipo de reporte, diagnóstico (fallas) y trabajo realizado, y espacio para las firmas. Se puede imprimir desde
- * que el equipo está en su área (es la excepción a "imprimir solo en DISPONIBLE"): el Líder del área lo firma de forma
- * física, el técnico registra esa firma y libera el equipo, y el taller sube el documento firmado.
+ * Formato de entrega imprimible del flujo de equipos eléctricos (versión 2, correo del 04-dic): datos del equipo y de la
+ * orden, folio del reporte, área, diagnóstico (fallas) y trabajo realizado, y en lugar de firmas el campo «Recibido» con
+ * el nombre del Líder y la fecha y hora en que aprobó la entrega desde su cuenta (o «Aprobada por el Administrador en
+ * lugar del Líder» con su motivo). Lleva un anexo con la evidencia fotográfica (antes y después) por falla o actividad.
+ * Se puede imprimir desde que el equipo está en su área.
  */
 export function FormatoEntregaPage() {
   const { id } = useParams();
@@ -35,6 +55,11 @@ export function FormatoEntregaPage() {
   const total = e?.checklist.reduce((n, c) => n + c.actividades.length, 0) ?? 0;
   const fallas = e?.fallas ?? [];
   const verHorometro = e?.verHorometro ?? e?.horometro != null;
+  // Orden de la versión anterior (22-nov): firma física registrada por el técnico
+  const versionAnterior = (e?.documentos.length ?? 0) > 0;
+  const recibio = e?.liderFirma ?? e?.aproboEntrega;
+  const anexoFallas = fallas.filter((f) => (f.fotos?.length ?? 0) > 0);
+  const anexoActividades = e?.checklist.flatMap((c) => c.actividades.filter((a) => (a.fotos?.length ?? 0) > 0)) ?? [];
 
   return (
     <div style={{ background: '#fff', minHeight: '100vh', padding: 'min(24px, 4vw)', color: '#000', fontSize: 13 }} data-testid="formato-entrega-pagina">
@@ -52,7 +77,7 @@ export function FormatoEntregaPage() {
         </div>
         <table style={{ borderCollapse: 'collapse', width: '100%' }}>
           <tbody>
-            <tr><td style={celda}><strong>Orden de trabajo</strong></td><td style={celda}>{flujo.ordenFolio}</td><td style={celda}><strong>Reporte</strong></td><td style={celda}>{flujo.reporteFolio ?? '—'}</td></tr>
+            <tr><td style={celda}><strong>Orden de trabajo</strong></td><td style={celda}>{flujo.ordenFolio}</td><td style={celda}><strong>Folio del reporte</strong></td><td style={celda} data-testid="formato-folio-reporte">{e?.folioReporte ?? flujo.reporteFolio ?? '—'}</td></tr>
             <tr><td style={celda}><strong>Equipo</strong></td><td style={celda}>{flujo.vehiculoTipo} {flujo.vehiculoCodigo}</td><td style={celda}><strong>Número económico</strong></td><td style={celda}>{e?.numeroEconomico ?? '—'}</td></tr>
             <tr>
               {verHorometro
@@ -64,6 +89,7 @@ export function FormatoEntregaPage() {
               <tr><td style={celda}><strong>Tipo de reporte</strong></td><td style={celda} data-testid="formato-tipo-reporte">{e?.tipoReporte ?? (e?.fechaReclasificacion ? 'Preventivo reclasificado' : '—')}</td>
                 <td style={celda}><strong>Reportó</strong></td><td style={celda}>{flujo.reportadoPorNombre ?? '—'}</td></tr>
             )}
+            <tr><td style={celda}><strong>Área</strong></td><td style={celda} data-testid="formato-area">{e?.area ?? '—'}</td><td style={celda}><strong>Encargado del taller</strong></td><td style={celda}>{e?.encargado ?? '—'}</td></tr>
             <tr><td style={celda}><strong>Técnico</strong></td><td style={celda}>{e?.tecnico ?? '—'}</td><td style={celda}><strong>Fecha de impresión</strong></td><td style={celda}>{formatDateTime(new Date().toISOString())}</td></tr>
           </tbody>
         </table>
@@ -105,7 +131,7 @@ export function FormatoEntregaPage() {
             <p style={{ fontWeight: 700, margin: 0 }}>Checklist: {revisadas} de {total} actividades revisadas · {malos.length} en mal estado</p>
             {malos.length > 0 && (
               <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {malos.map((a) => <li key={a.id}>{a.numero} {a.descripcion}{a.observacion ? ` — ${a.observacion}` : ''}</li>)}
+                {malos.map((a) => <li key={a.id}>{a.numero} {a.descripcion}{a.salida === 'ReparacionMenor' ? ' (reparación menor)' : a.salida === 'RequiereReparacion' ? ' (requiere reparación)' : ''}{a.observacion ? ` — ${a.observacion}` : ''}</li>)}
               </ul>
             )}
             <p style={{ margin: 0 }}>
@@ -114,15 +140,58 @@ export function FormatoEntregaPage() {
             {e.trabajoRealizado && <p style={{ margin: 0 }}>Notas: {e.trabajoRealizado}</p>}
           </div>
         )}
-        <p style={{ margin: 0 }}>El área recibe el equipo en condiciones de operar y firma de conformidad.</p>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40, marginTop: 40 }}>
-          <div style={{ textAlign: 'center' }}><div style={{ borderTop: '1px solid #000', paddingTop: 4 }}>Entrega: técnico del taller</div><div>{e?.tecnico ?? ''}</div></div>
-          <div style={{ textAlign: 'center' }}><div style={{ borderTop: '1px solid #000', paddingTop: 4 }}>Recibe: Líder del área</div><div data-testid="formato-lider-firma">{e?.liderFirma ?? ''}</div></div>
-        </div>
-        {e?.fechaAprobacionEntrega && (
-          <p style={{ margin: 0, fontSize: 11, color: '#444' }}>
-            Firma registrada en el sistema{e.aproboEntrega ? ` por ${e.aproboEntrega}` : ''} el {formatDateTime(e.fechaAprobacionEntrega)}; equipo liberado (Operativo).
-          </p>
+        {versionAnterior ? (
+          <>
+            <p style={{ margin: 0 }}>El área recibe el equipo en condiciones de operar y firma de conformidad.</p>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40, marginTop: 40 }}>
+              <div style={{ textAlign: 'center' }}><div style={{ borderTop: '1px solid #000', paddingTop: 4 }}>Entrega: técnico del taller</div><div>{e?.tecnico ?? ''}</div></div>
+              <div style={{ textAlign: 'center' }}><div style={{ borderTop: '1px solid #000', paddingTop: 4 }}>Recibe: Líder del área</div><div data-testid="formato-lider-firma">{e?.liderFirma ?? ''}</div></div>
+            </div>
+            {e?.fechaAprobacionEntrega && (
+              <p style={{ margin: 0, fontSize: 11, color: '#444' }}>
+                Firma registrada en el sistema{e.aproboEntrega ? ` por ${e.aproboEntrega}` : ''} el {formatDateTime(e.fechaAprobacionEntrega)}; equipo liberado (Operativo).
+              </p>
+            )}
+          </>
+        ) : (
+          <table style={{ borderCollapse: 'collapse', width: '100%' }} data-testid="formato-recibido">
+            <tbody>
+              <tr>
+                <td style={{ ...celda, width: '22%' }}><strong>Entregó</strong></td>
+                <td style={celda}>{e?.tecnico ?? '—'}{e?.empresa ? ` (${e.empresa})` : ''}</td>
+              </tr>
+              <tr>
+                <td style={celda}><strong>Recibido</strong></td>
+                <td style={celda} data-testid="formato-lider-firma">
+                  {e?.fechaAprobacionEntrega
+                    ? <>{recibio ?? '—'} · {formatDateTime(e.fechaAprobacionEntrega)}{e.aprobadaPorAdmin
+                      ? <><br /><strong>Aprobada por el Administrador en lugar del Líder</strong>{e.motivoAprobacionAdmin ? `: ${e.motivoAprobacionAdmin}` : ''}</>
+                      : ' (Líder del área, aprobó la entrega en el sistema)'}</>
+                    : 'Pendiente: el Líder del área aprueba la entrega desde su cuenta.'}
+                </td>
+              </tr>
+              {e?.fechaAprobacionFinal && (
+                <tr><td style={celda}><strong>Aprobación final</strong></td><td style={celda}>{e.aproboFinal ? `${e.aproboFinal} · ` : ''}{formatDateTime(e.fechaAprobacionFinal)}</td></tr>
+              )}
+            </tbody>
+          </table>
+        )}
+        {(anexoFallas.length > 0 || anexoActividades.length > 0) && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, breakBefore: 'page' }} data-testid="formato-anexo">
+            <p style={{ fontSize: 15, fontWeight: 700, margin: 0, borderBottom: '2px solid #ffa500', paddingBottom: 4 }}>Anexo: evidencia fotográfica</p>
+            {anexoFallas.map((f) => (
+              <div key={`f-${f.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 4, breakInside: 'avoid' }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>Falla: {f.categoria} · {f.esOtro ? `Otro: ${f.componente}` : f.componente} · {f.tipoFalla}</p>
+                <FotosAnexo fotos={f.fotos ?? []} />
+              </div>
+            ))}
+            {anexoActividades.map((a) => (
+              <div key={`a-${a.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 4, breakInside: 'avoid' }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>Actividad {a.numero} {a.descripcion}{a.observacion ? ` — ${a.observacion}` : ''}</p>
+                <FotosAnexo fotos={a.fotos ?? []} />
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>

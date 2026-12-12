@@ -146,6 +146,10 @@ export interface OrdenTrabajoList {
   /** 0 pendiente, 1 aprobado, 2 rechazado */
   estadoAprobacionLider?: number;
   estadoAprobacionSupervisor?: number;
+  /** Equipos eléctricos (versión 2): la orden tiene una solicitud de refacción */
+  conRefaccion?: boolean;
+  /** Equipos eléctricos: estado con los nombres del documento (En espera de refacción, Por aprobar entrega, En validación…) */
+  estadoFlujo?: string;
 }
 
 export interface OrdenTrabajoCreateRequest {

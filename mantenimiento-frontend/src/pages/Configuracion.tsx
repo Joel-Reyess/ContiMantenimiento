@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState, type ReactNode } from 'react';
-import { Settings, Plus, Loader2, RefreshCcw, ListChecks, Trash2, Package, Users, AlertTriangle, Calendar, FileText, Upload, FileSpreadsheet, MapPin, Truck, Tag, UserCheck, Database, ArrowLeft, History, Warehouse, Building2, Zap, ClipboardCheck, Stethoscope } from 'lucide-react';
+import { Settings, Plus, Loader2, RefreshCcw, ListChecks, Trash2, Package, Users, AlertTriangle, Calendar, FileText, Upload, FileSpreadsheet, MapPin, Truck, Tag, UserCheck, Database, ArrowLeft, History, Warehouse, Building2, Zap, ClipboardCheck, Stethoscope, ShieldCheck } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getFullImageUrl } from '@/lib/utils';
 import {
@@ -28,6 +28,7 @@ import { ExcelCatalogoBotones } from '@/components/excel/ExcelCatalogoBotones';
 import { BotonExportar } from '@/components/excel/BotonExportar';
 import { ImportarTodoModal } from '@/components/excel/ImportarTodoModal';
 import { CapacidadZonaConfig } from '@/components/flujo';
+import { GarantiaElectricosConfig } from '@/components/configuracion/GarantiaElectricosConfig';
 import { useAuth } from '@/contexts/AuthContext';
 import { excelService } from '@/services/excelService';
 
@@ -51,8 +52,8 @@ interface ProgramacionPreventiva {
   estado: string;
 }
 
-type Seccion = 'areas' | 'checklists' | 'tipos' | 'preventivos' | 'zona' | 'datos' | 'bitacora' | 'checklist-preventivo';
-const SECCIONES_INTERNAS: Seccion[] = ['areas', 'checklists', 'tipos', 'preventivos', 'zona', 'datos', 'bitacora', 'checklist-preventivo'];
+type Seccion = 'areas' | 'checklists' | 'tipos' | 'preventivos' | 'zona' | 'datos' | 'bitacora' | 'checklist-preventivo' | 'garantia';
+const SECCIONES_INTERNAS: Seccion[] = ['areas', 'checklists', 'tipos', 'preventivos', 'zona', 'datos', 'bitacora', 'checklist-preventivo', 'garantia'];
 
 const MODULOS: { titulo: string; descripcion: string; ruta: string; icono: ReactNode; soloReset?: boolean }[] = [
   { titulo: 'Gestión de usuarios', descripcion: 'Usuarios, roles, contraseñas y acceso.', ruta: '/usuarios', icono: <Users className="h-7 w-7" /> },
@@ -60,6 +61,7 @@ const MODULOS: { titulo: string; descripcion: string; ruta: string; icono: React
   { titulo: 'Checklists', descripcion: 'Un checklist por tipo de vehículo: sus actividades (título, descripción y costo base) y tarifas por empresa.', ruta: '/configuracion/checklists', icono: <ListChecks className="h-7 w-7" /> },
   { titulo: 'Checklist preventivo (equipos eléctricos)', descripcion: 'Categorías y actividades del preventivo de montacargas, tuggers y traspaletas (Buen estado / Mal estado).', ruta: '/configuracion/checklist-preventivo', icono: <ClipboardCheck className="h-7 w-7" /> },
   { titulo: 'Catálogo de fallas (equipos eléctricos)', descripcion: 'Tipos de reporte, categorías, componentes por tipo y tipos de falla del diagnóstico; revisión de las fallas «Otro».', ruta: '/catalogo-fallas', icono: <Stethoscope className="h-7 w-7" /> },
+  { titulo: 'Garantía (equipos eléctricos)', descripcion: 'Días de garantía de una reparación: si el equipo vuelve a fallar dentro del plazo, el Administrador marca la cobertura.', ruta: '/configuracion/garantia', icono: <ShieldCheck className="h-7 w-7" /> },
   { titulo: 'Empresas proveedoras', descripcion: 'Empresas que hacen las reparaciones; cada una con sus tarifas.', ruta: '/empresas-proveedoras', icono: <Building2 className="h-7 w-7" /> },
   { titulo: 'Tipos de vehículo', descripcion: 'Tipos de contenedor, imágenes y capacidad del taller.', ruta: '/configuracion/tipos', icono: <Truck className="h-7 w-7" /> },
   { titulo: 'Prefijos de vehículos', descripcion: 'Prefijos del código para detectar el tipo automáticamente.', ruta: '/gestion-prefijos', icono: <Tag className="h-7 w-7" /> },
@@ -994,6 +996,8 @@ export function ConfiguracionPage() {
       {activeTab === 'bitacora' && <Bitacora />}
 
       {activeTab === 'zona' && <CapacidadZonaConfig />}
+
+      {activeTab === 'garantia' && <GarantiaElectricosConfig />}
 
       {activeTab === 'datos' && (
         <div className="flex items-center gap-2">

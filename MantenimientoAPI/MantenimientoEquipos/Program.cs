@@ -95,6 +95,7 @@ builder.Services.AddTransient<Microsoft.AspNetCore.Authentication.IClaimsTransfo
 builder.Services.AddScoped<SeleccionService>();
 // Flujo de mantenimiento para equipos eléctricos (EQE) y sus recordatorios cada 10 minutos
 builder.Services.AddScoped<ElectricoAvisos>();
+builder.Services.AddScoped<PolizasService>();
 builder.Services.AddScoped<EquiposElectricosService>();
 if (!string.Equals(builder.Configuration["Electrico:RecordatoriosAutomaticos"], "false", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddHostedService<AvisosElectricosHostedService>();

@@ -47,7 +47,10 @@ public class SeleccionService
 
     /// <summary>Órdenes activas de la empresa: aceptadas por el taller y aún no DISPONIBLES</summary>
     public IQueryable<OrdenTrabajo> ActivasDe(int empresaId) => _db.OrdenesTrabajo
-        .Where(o => o.EmpresaId == empresaId && o.FechaAceptacion != null && EstadosActivos.Contains(o.Estado));
+        .Where(o => o.EmpresaId == empresaId && o.FechaAceptacion != null && EstadosActivos.Contains(o.Estado)
+                    // Equipos eléctricos (versión 2, 04-dic): cuenta desde que se acepta hasta que llega a Disponible
+                    // (entrega aprobada); En espera de refacción y En validación no cuentan para el tope
+                    && (o.Flujo != "Electrico" || (o.FechaAprobacionEntrega == null && o.Estado != EstadoOrdenTrabajoEnum.EsperandoRefacciones)));
 
     /// <summary>Esperan empresa: entregadas en la zona de dañados, sin empresa y sin aceptar</summary>
     public IQueryable<OrdenTrabajo> EsperandoEmpresa() => _db.OrdenesTrabajo
@@ -69,7 +72,8 @@ public class SeleccionService
             .Select(e => new { e.Id, e.Nombre, e.Identificador, e.Activo, e.ProveedorElectrico }).ToListAsync();
         var saldos = await _presupuesto.SaldosAsync();
         var activas = await _db.OrdenesTrabajo.AsNoTracking()
-            .Where(o => o.EmpresaId != null && o.FechaAceptacion != null && EstadosActivos.Contains(o.Estado))
+            .Where(o => o.EmpresaId != null && o.FechaAceptacion != null && EstadosActivos.Contains(o.Estado)
+                        && (o.Flujo != "Electrico" || (o.FechaAprobacionEntrega == null && o.Estado != EstadoOrdenTrabajoEnum.EsperandoRefacciones)))
             .GroupBy(o => o.EmpresaId!.Value).Select(g => new { g.Key, N = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.N);
         var tecnicos = await _db.Users.AsNoTracking()

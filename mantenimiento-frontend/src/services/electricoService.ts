@@ -7,6 +7,8 @@ export interface ResultadoChecklist {
   id: number;
   resultado?: 'Bueno' | 'Malo' | null;
   observacion?: string;
+  /** Versión 2: en Mal estado, «ReparacionMenor» o «RequiereReparacion» */
+  salida?: 'ReparacionMenor' | 'RequiereReparacion' | null;
 }
 
 export interface ChecklistPreventivoGuardar {
@@ -26,6 +28,8 @@ export interface FallaRequest {
   otro?: string;
   tipoFalla: string;
   observacion?: string;
+  /** Versión 2: ids de las fotos del antes ya subidas (de 1 a 3) */
+  fotosAntes?: number[];
 }
 
 export interface InspeccionPreviaRequest {

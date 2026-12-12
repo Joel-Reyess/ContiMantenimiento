@@ -22,10 +22,12 @@ namespace MantenimientoEquipos.Controllers;
 public class EquiposElectricosController : ControllerBase
 {
     private readonly EquiposElectricosService _servicio;
+    private readonly VehiculoService _vehiculos;
 
-    public EquiposElectricosController(EquiposElectricosService servicio)
+    public EquiposElectricosController(EquiposElectricosService servicio, VehiculoService vehiculos)
     {
         _servicio = servicio;
+        _vehiculos = vehiculos;
     }
 
     private async Task<IActionResult> Ejecutar<T>(Func<Task<T>> accion, Func<T, string?>? mensaje = null)
@@ -119,23 +121,189 @@ public class EquiposElectricosController : ControllerBase
     [RolesAllowed("Tecnico")]
     public Task<IActionResult> TrasladoArea(int id) => Accion(() => _servicio.ConfirmarTrasladoAreaAsync(id, User.UsuarioFlujo()));
 
-    /// <summary>El técnico registra la firma física del Líder y libera el equipo (queda Operativo)</summary>
+    /// <summary>Versión 2 (04-dic): la firma física ya no se registra (410)</summary>
     [HttpPost("ordenes/{id:int}/liberar")]
     [RolesAllowed("Tecnico")]
     public Task<IActionResult> Liberar(int id, [FromBody] LiberarEquipoRequest req) =>
         Accion(() => _servicio.LiberarAsync(id, req, User.UsuarioFlujo()));
 
-    /// <summary>Versión final (22-nov): el Líder ya no aprueba la entrega en el sistema; solo firma el documento físico</summary>
+    /// <summary>
+    /// Versión 2 (04-dic, EQE-24): el Líder del área aprueba la entrega desde su cuenta; el Administrador puede aprobar
+    /// en su lugar con motivo («Aprobada por el Administrador en lugar del Líder»)
+    /// </summary>
     [HttpPost("ordenes/{id:int}/aprobar-entrega")]
-    public IActionResult AprobarEntrega(int id) => StatusCode(410, ApiResponse<string>.Error(
-        "El Líder ya no aprueba la entrega en el sistema: firma el documento físico y el técnico registra la firma y libera el equipo.", "Retirado"));
+    [RolesAllowed("Lider", "SuperUsuario", "Administrador")]
+    public Task<IActionResult> AprobarEntrega(int id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] AprobarEntregaRequest? req) =>
+        Accion(() => _servicio.AprobarEntregaAsync(id, req ?? new AprobarEntregaRequest(), User.UsuarioFlujo()));
 
-    /// <summary>Documento de entrega firmado (campo "archivos": JPG/PNG/PDF, hasta 3 de 10 MB); cierra la orden</summary>
+    /// <summary>El Líder rechaza la entrega (motivo obligatorio): la orden regresa a Pruebas</summary>
+    [HttpPost("ordenes/{id:int}/rechazar-entrega")]
+    [RolesAllowed("Lider")]
+    public Task<IActionResult> RechazarEntrega(int id, [FromBody] MotivoRequest req) =>
+        Accion(() => _servicio.RechazarEntregaAsync(id, req.Motivo, User.UsuarioFlujo()));
+
+    /// <summary>Versión 2 (04-dic): el documento firmado ya no se sube (410)</summary>
     [HttpPost("ordenes/{id:int}/documento")]
     [RolesAllowed("Tecnico")]
     [RequestSizeLimit(35 * 1024 * 1024)]
     public Task<IActionResult> Documento(int id, [FromForm] List<IFormFile> archivos) =>
         Accion(() => _servicio.SubirDocumentoAsync(id, archivos, User.UsuarioFlujo()));
+
+    // ----- Validación del Administrador, aprobación final y garantía (EQE-29, EQE-32) -----
+
+    /// <summary>Revisión de los ítems intervenidos del preventivo: Pendiente, Aprobado u Observado (con observación)</summary>
+    [HttpPut("ordenes/{id:int}/validacion")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> Validacion(int id, [FromBody] ValidacionRequest req) =>
+        Accion(() => _servicio.GuardarValidacionAsync(id, req, User.UsuarioFlujo()));
+
+    /// <summary>El taller responde la observación de un ítem</summary>
+    [HttpPost("ordenes/{id:int}/validacion/{itemId:int}/respuesta")]
+    [RolesAllowed("Tecnico")]
+    public Task<IActionResult> Respuesta(int id, int itemId, [FromBody] RespuestaObservacionRequest req) =>
+        Accion(() => _servicio.ResponderObservacionAsync(id, itemId, req, User.UsuarioFlujo()));
+
+    /// <summary>Aprueba el preventivo: orden de pago por la cuota del área y descuento del saldo</summary>
+    [HttpPost("ordenes/{id:int}/aprobar-preventivo")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> AprobarPreventivo(int id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] AprobarPreventivoRequest? req) =>
+        Accion(() => _servicio.AprobarPreventivoAsync(id, req ?? new AprobarPreventivoRequest(), User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/rechazo-definitivo")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> RechazoDefinitivo(int id, [FromBody] MotivoRequest req) =>
+        Accion(() => _servicio.RechazoDefinitivoAsync(id, req.Motivo, User.UsuarioFlujo()));
+
+    /// <summary>Correctivo que pidió pieza: aprobación final del Administrador (cierra la orden)</summary>
+    [HttpPost("ordenes/{id:int}/aprobacion-final")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> AprobacionFinal(int id) => Accion(() => _servicio.AprobacionFinalAsync(id, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/garantia")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> Garantia(int id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] GarantiaRequest? req) =>
+        Accion(() => _servicio.MarcarGarantiaAsync(id, req ?? new GarantiaRequest(), User.UsuarioFlujo()));
+
+    // ----- Evidencia fotográfica (EQE-26) -----
+
+    /// <summary>Foto del antes o del después (campo "foto"; momento = Antes/Despues; fallaId o resultadoId, o suelta para la inspección previa)</summary>
+    [HttpPost("ordenes/{id:int}/evidencias")]
+    [RolesAllowed("Tecnico")]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    public Task<IActionResult> Evidencia(int id, IFormFile? foto, [FromForm] string? momento, [FromForm] int? fallaId, [FromForm] int? resultadoId) =>
+        Ejecutar(() => _servicio.SubirEvidenciaAsync(id, foto, momento, fallaId, resultadoId, User.UsuarioFlujo()), _ => "Foto guardada");
+
+    // ----- Refacciones (EQE-25) -----
+
+    [HttpPost("ordenes/{id:int}/refacciones")]
+    [RolesAllowed("Tecnico")]
+    public Task<IActionResult> SolicitarRefaccion(int id, [FromBody] SolicitarRefaccionRequest req) =>
+        Accion(() => _servicio.SolicitarRefaccionAsync(id, req, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/refacciones/{refaccionId:int}/cotizacion")]
+    [RolesAllowed("Tecnico")]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    public Task<IActionResult> Cotizacion(int id, int refaccionId, IFormFile? archivo) =>
+        Accion(() => _servicio.SubirCotizacionAsync(id, refaccionId, archivo, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/refacciones/{refaccionId:int}/aceptar-cotizacion")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    public Task<IActionResult> AceptarCotizacion(int id, int refaccionId, IFormFile? archivo) =>
+        Accion(() => _servicio.AceptarCotizacionAsync(id, refaccionId, archivo, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/refacciones/{refaccionId:int}/rechazar-cotizacion")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> RechazarCotizacion(int id, int refaccionId, [FromBody] MotivoRequest req) =>
+        Accion(() => _servicio.RechazarCotizacionAsync(id, refaccionId, req.Motivo, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/refacciones/{refaccionId:int}/cancelar")]
+    [RolesAllowed("SuperUsuario", "Administrador", "Tecnico")]
+    public Task<IActionResult> CancelarRefaccion(int id, int refaccionId, [FromBody] MotivoRequest req) =>
+        Accion(() => _servicio.CancelarRefaccionAsync(id, refaccionId, req.Motivo, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/refacciones/{refaccionId:int}/pieza-recibida")]
+    [RolesAllowed("Tecnico")]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    public Task<IActionResult> PiezaRecibida(int id, int refaccionId, IFormFile? archivo) =>
+        Accion(() => _servicio.PiezaRecibidaAsync(id, refaccionId, archivo, User.UsuarioFlujo()));
+
+    [HttpPost("ordenes/{id:int}/refacciones/{refaccionId:int}/aceptar-factura")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> AceptarFactura(int id, int refaccionId, [FromBody] AceptarFacturaRequest req) =>
+        Accion(() => _servicio.AceptarFacturaAsync(id, refaccionId, req, User.UsuarioFlujo()));
+
+    [HttpPut("ordenes/{id:int}/refacciones/{refaccionId:int}/fecha-estimada")]
+    [RolesAllowed("SuperUsuario", "Administrador", "Tecnico")]
+    public Task<IActionResult> FechaEstimada(int id, int refaccionId, [FromBody] FechaEstimadaRequest req) =>
+        Accion(() => _servicio.FechaEstimadaAsync(id, refaccionId, req.Fecha, User.UsuarioFlujo()));
+
+    /// <summary>Artículos del inventario para relacionar la pieza recibida</summary>
+    [HttpGet("inventario")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> Inventario([FromQuery] string? buscar = null) => Ejecutar(() => _servicio.ArticulosInventarioAsync(buscar));
+
+    // ----- Preventivo anticipado / adicional (EQE-28) -----
+
+    [HttpPost("preventivos/solicitudes")]
+    [RolesAllowed("Tecnico")]
+    public Task<IActionResult> SolicitarPreventivo([FromBody] SolicitudPreventivoRequest req) =>
+        Ejecutar(() => _servicio.SolicitarPreventivoAsync(req, User.UsuarioFlujo()), _ => "Solicitud enviada al Administrador");
+
+    [HttpGet("preventivos/solicitudes")]
+    [RolesAllowed("SuperUsuario", "Administrador", "Tecnico")]
+    public Task<IActionResult> Solicitudes([FromQuery] bool pendientes = false) =>
+        Ejecutar(() => _servicio.SolicitudesAsync(pendientes, User.UsuarioFlujo()));
+
+    [HttpPost("preventivos/solicitudes/{id:int}/autorizar")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> AutorizarSolicitud(int id) =>
+        Ejecutar(() => _servicio.ResolverSolicitudAsync(id, true, null, User.UsuarioFlujo()), _ => "Preventivo autorizado");
+
+    [HttpPost("preventivos/solicitudes/{id:int}/rechazar")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> RechazarSolicitud(int id, [FromBody] MotivoRequest req) =>
+        Ejecutar(() => _servicio.ResolverSolicitudAsync(id, false, req.Motivo, User.UsuarioFlujo()), _ => "Solicitud no autorizada");
+
+    // ----- Vehículos Eléctricos: selección múltiple (EQE-22) -----
+
+    [HttpPost("equipos/area")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> CambiarArea([FromBody] EquiposSeleccionRequest req) =>
+        Ejecutar(() => _servicio.CambiarAreaAsync(req, User.UsuarioFlujo()), r => $"Área actualizada en {r.Procesados} equipo(s)");
+
+    [HttpPost("equipos/fecha-preventivo")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> AjustarFechas([FromBody] EquiposSeleccionRequest req) =>
+        Ejecutar(() => _servicio.AjustarFechasAsync(req, User.UsuarioFlujo()), r => $"Fecha del preventivo ajustada en {r.Procesados} equipo(s)");
+
+    /// <summary>Elimina equipos sin orden abierta: los que tienen historial se dan de baja (se conservan en sus órdenes); los demás se borran</summary>
+    [HttpPost("equipos/eliminar")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> Eliminar([FromBody] EquiposSeleccionRequest req) => Ejecutar(async () =>
+    {
+        var u = User.UsuarioFlujo();
+        var (sinHistorial, r) = await _servicio.BajaEquiposAsync(req, u);
+        if (sinHistorial.Count > 0) r.Procesados += (await _vehiculos.DeleteManyAsync(sinHistorial, u.Id, u.Nombre)).VehiculosEliminados;
+        return r;
+    }, r => r.Omitidos.Count == 0 ? $"{r.Procesados} equipo(s) eliminado(s)" : $"{r.Procesados} eliminado(s); {r.Omitidos.Count} no: {string.Join("; ", r.Omitidos)}");
+
+    // ----- Perfil, pendientes y configuración (EQE-23, EQE-31, EQE-32) -----
+
+    [HttpGet("perfil")]
+    public Task<IActionResult> Perfil() => Ejecutar(() => _servicio.PerfilAsync(User.UsuarioFlujo()));
+
+    /// <summary>Pendientes del usuario (contador, ventana emergente al entrar y «Mis pendientes»)</summary>
+    [HttpGet("pendientes")]
+    public Task<IActionResult> Pendientes() => Ejecutar(() => _servicio.PendientesAsync(User.UsuarioFlujo()));
+
+    [HttpGet("config")]
+    public Task<IActionResult> Config() => Ejecutar(() => _servicio.ConfigAsync());
+
+    [HttpPut("config")]
+    [RolesAllowed("SuperUsuario", "Administrador")]
+    public Task<IActionResult> GuardarConfig([FromBody] ConfigElectricoDto req) =>
+        Ejecutar(() => _servicio.GuardarConfigAsync(req, User.UsuarioFlujo()), _ => "Configuración guardada");
 
     [HttpPost("ordenes/{id:int}/cancelar")]
     [RolesAllowed("SuperUsuario", "Administrador")]

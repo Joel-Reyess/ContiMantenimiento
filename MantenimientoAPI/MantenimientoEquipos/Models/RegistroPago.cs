@@ -89,6 +89,14 @@ public class RegistroPago
     public int? EmpresaId { get; set; }
     public virtual Empresa? Empresa { get; set; }
 
+    /// <summary>Flujo de la orden ("Contenedor" o "Electrico") para filtrar Control de Pagos</summary>
+    [MaxLength(20)]
+    public string? Flujo { get; set; }
+    /// <summary>Eléctrico: área cuya póliza pagó la cuota del preventivo</summary>
+    public int? AreaId { get; set; }
+    public virtual Area? Area { get; set; }
+    public int? PolizaAreaId { get; set; }
+
     /// <summary>Actividades con sus importes tal como se cobraron (las órdenes de pago anteriores no las tienen)</summary>
     public virtual ICollection<RegistroPagoActividad> Actividades { get; set; } = new List<RegistroPagoActividad>();
 }
