@@ -133,6 +133,10 @@ public class ConsumibleDto
     public decimal CostoUnitario { get; set; }
     public bool AlertaActiva { get; set; }
     public bool Activo { get; set; }
+    /// <summary>Versión 2 (EQE-25): propietario (empresa; null = Continental) y destino (Contenedor / Electrico)</summary>
+    public int? PropietarioEmpresaId { get; set; }
+    public string? Propietario { get; set; }
+    public string? Destino { get; set; }
 }
 
 public class ConsumibleCreateRequest
@@ -146,6 +150,8 @@ public class ConsumibleCreateRequest
     public decimal? StockMaximo { get; set; }
     public decimal? CostoUnitario { get; set; }
     public bool Activo { get; set; } = true;
+    public int? PropietarioEmpresaId { get; set; }
+    public string? Destino { get; set; }
 }
 
 public class ConsumibleUpdateRequest
@@ -158,6 +164,10 @@ public class ConsumibleUpdateRequest
     public decimal? StockMaximo { get; set; }
     public decimal? CostoUnitario { get; set; }
     public bool? Activo { get; set; }
+    /// <summary>0 = Continental; null = no cambia</summary>
+    public int? PropietarioEmpresaId { get; set; }
+    /// <summary>"Contenedor", "Electrico" o "" (general); null = no cambia</summary>
+    public string? Destino { get; set; }
 }
 
 public class AjusteStockRequest

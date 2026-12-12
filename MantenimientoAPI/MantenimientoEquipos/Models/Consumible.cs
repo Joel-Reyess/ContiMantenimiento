@@ -25,6 +25,11 @@ public class Consumible
     public decimal CostoUnitario { get; set; } = 0;
 
     public bool AlertaActiva { get; set; }
+    /// <summary>Propietario del artículo (empresa proveedora); null = Continental (EQE-25)</summary>
+    public int? PropietarioEmpresaId { get; set; }
+    /// <summary>Destino: "Contenedor", "Electrico" o null (general)</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(20)]
+    public string? Destino { get; set; }
     public bool Activo { get; set; } = true;
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

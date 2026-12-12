@@ -28,7 +28,7 @@ public class ElectricoInfoDto
     /// <summary>Líder que firmó el documento físico</summary>
     public string? LiderFirma { get; set; }
     public DateTime? FechaDocumentoEntrega { get; set; }
-    /// <summary>Estado de la orden: Pendiente de aceptación, Aceptada por ingresar, Inspección previa, En reparación, En pruebas, Por firmar, Liberada pendiente de documento, Disponible, Cancelada</summary>
+    /// <summary>Estado de la orden: Pendiente de aceptación, Aceptada por ingresar, Inspección previa, En reparación, En espera de refacción, En pruebas, Por aprobar entrega, En validación, Disponible, Cerrada, Completado, Rechazado, Cancelada</summary>
     public string? EstadoOrden { get; set; }
     public string? TipoReporte { get; set; }
     public DateTime? FechaFinReparacion { get; set; }
@@ -45,6 +45,108 @@ public class ElectricoInfoDto
     public List<CategoriaResultadoDto> Checklist { get; set; } = new();
     public int Activas { get; set; }
     public int Capacidad { get; set; }
+
+    // ===== Versión 2 (04-dic) =====
+    /// <summary>La entrega la aprobó el Administrador en lugar del Líder</summary>
+    public bool AprobadaPorAdmin { get; set; }
+    public string? MotivoAprobacionAdmin { get; set; }
+    public DateTime? FechaEnValidacion { get; set; }
+    /// <summary>Correctivo que pidió pieza: requiere la aprobación final del Administrador</summary>
+    public bool RequiereAprobacionFinal { get; set; }
+    public DateTime? FechaAprobacionFinal { get; set; }
+    public string? AproboFinal { get; set; }
+    public DateTime? FechaRechazoDefinitivo { get; set; }
+    public string? MotivoRechazoDefinitivo { get; set; }
+    /// <summary>Encargado del taller (contacto de la tarjeta de la orden)</summary>
+    public string? Encargado { get; set; }
+    public string? TelefonoEncargado { get; set; }
+    /// <summary>Montos (cuota de la póliza): solo Administrador y Encargado del taller</summary>
+    public bool VerMontos { get; set; }
+    public decimal? CuotaPreventivo { get; set; }
+    public string? AreaPoliza { get; set; }
+    public decimal? MontoOrdenPago { get; set; }
+    public string? FolioOrdenPago { get; set; }
+    public List<RefaccionOrdenDto> Refacciones { get; set; } = new();
+    public List<DocumentoOrdenDto> DocumentosOrden { get; set; } = new();
+    /// <summary>Días que lleva la orden en espera de refacción (null si no está en espera)</summary>
+    public int? DiasEnEspera { get; set; }
+    public GarantiaDto? Garantia { get; set; }
+    /// <summary>Validación del Administrador: ítems intervenidos (Mal estado) con su estado</summary>
+    public int ItemsIntervenidos { get; set; }
+    public int ItemsAprobados { get; set; }
+    public int ItemsObservados { get; set; }
+    public string? FolioReporte { get; set; }
+    public string? Area { get; set; }
+}
+
+/// <summary>Foto del antes o del después (EQE-26): no se modifica; registra usuario, fecha y hora</summary>
+public class FotoEvidenciaDto
+{
+    public int Id { get; set; }
+    public required string Url { get; set; }
+    /// <summary>"Antes" o "Despues"</summary>
+    public string? Momento { get; set; }
+    public int? DiagnosticoFallaId { get; set; }
+    public int? PreventivoResultadoId { get; set; }
+    public string? SubidoPor { get; set; }
+    public DateTime Fecha { get; set; }
+}
+
+/// <summary>Pieza solicitada en un correctivo y su avance (EQE-25)</summary>
+public class RefaccionOrdenDto
+{
+    public int Id { get; set; }
+    public required string Pieza { get; set; }
+    public string? NumeroParte { get; set; }
+    public decimal Cantidad { get; set; }
+    public decimal CantidadRecibida { get; set; }
+    public string? Motivo { get; set; }
+    public required string Estado { get; set; }
+    public required string EstadoTexto { get; set; }
+    public DateTime? FechaEstimadaLlegada { get; set; }
+    public string? MotivoRechazo { get; set; }
+    public int? ConsumibleId { get; set; }
+    public string? Consumible { get; set; }
+    public string? SolicitadoPor { get; set; }
+    public DateTime FechaSolicitud { get; set; }
+    public DateTime? FechaCotizacion { get; set; }
+    public DateTime? FechaOrdenCompra { get; set; }
+    public DateTime? FechaPiezaRecibida { get; set; }
+    public DateTime? FechaEntradaInventario { get; set; }
+    public int DiasEnEspera { get; set; }
+    /// <summary>Lo que el usuario puede hacer: subirCotizacion, cancelar, aceptarCotizacion, rechazarCotizacion, piezaRecibida, aceptarFactura, fechaEstimada</summary>
+    public List<string> Acciones { get; set; } = new();
+}
+
+/// <summary>Documento de la OT (cotización, orden de compra o factura)</summary>
+public class DocumentoOrdenDto
+{
+    public int Id { get; set; }
+    public required string Tipo { get; set; }
+    public required string TipoTexto { get; set; }
+    public required string Url { get; set; }
+    public required string NombreArchivo { get; set; }
+    public string? TipoContenido { get; set; }
+    public long Tamano { get; set; }
+    public int? RefaccionOrdenId { get; set; }
+    public string? Pieza { get; set; }
+    public string? SubidoPor { get; set; }
+    public DateTime Fecha { get; set; }
+}
+
+/// <summary>Garantía de reparaciones (EQE-32)</summary>
+public class GarantiaDto
+{
+    public int DiasGarantia { get; set; }
+    /// <summary>El equipo volvió a fallar dentro de los días de garantía de una reparación anterior</summary>
+    public bool Posible { get; set; }
+    public string? OrdenAnteriorFolio { get; set; }
+    public int? OrdenAnteriorId { get; set; }
+    public DateTime? FechaReparacionAnterior { get; set; }
+    public bool Marcada { get; set; }
+    public DateTime? Fecha { get; set; }
+    public string? Nota { get; set; }
+    public string? MarcadaPor { get; set; }
 }
 
 public class DocumentoEntregaDto
@@ -73,6 +175,14 @@ public class ActividadResultadoDto
     /// <summary>Bueno, Malo o null</summary>
     public string? Resultado { get; set; }
     public string? Observacion { get; set; }
+    /// <summary>Mal estado: ReparacionMenor o RequiereReparacion</summary>
+    public string? Salida { get; set; }
+    /// <summary>Validación del Administrador: Pendiente, Aprobado u Observado</summary>
+    public string? EstadoValidacion { get; set; }
+    public string? ObservacionValidacion { get; set; }
+    public string? RespuestaTaller { get; set; }
+    public DateTime? FechaRespuesta { get; set; }
+    public List<FotoEvidenciaDto> Fotos { get; set; } = new();
 }
 
 public class OpcionDto
@@ -96,6 +206,8 @@ public class DiagnosticoFallaDto
     public string? ObservacionResolucion { get; set; }
     public string? RegistradaPor { get; set; }
     public DateTime Fecha { get; set; }
+    /// <summary>Fotos del antes y del después de esta falla</summary>
+    public List<FotoEvidenciaDto> Fotos { get; set; } = new();
 }
 
 public class FallaRequest
@@ -107,6 +219,8 @@ public class FallaRequest
     public string? Otro { get; set; }
     public string? TipoFalla { get; set; }
     public string? Observacion { get; set; }
+    /// <summary>Fotos del antes (ids de las evidencias ya subidas, de 1 a 3)</summary>
+    public List<int> FotosAntes { get; set; } = new();
 }
 
 public class InspeccionPreviaRequest
@@ -217,6 +331,8 @@ public class ResultadoActividadRequest
     public int Id { get; set; }
     public string? Resultado { get; set; }
     public string? Observacion { get; set; }
+    /// <summary>Mal estado: ReparacionMenor o RequiereReparacion</summary>
+    public string? Salida { get; set; }
 }
 
 public class IniciarPreventivoRequest
@@ -251,7 +367,7 @@ public class EquipoElectricoDto
     public string? NumeroSerie { get; set; }
     public required string EstadoEquipo { get; set; }
     public string? SubestadoEquipo { get; set; }
-    /// <summary>Estado de la orden abierta (Pendiente de aceptación, En reparación, Por firmar…)</summary>
+    /// <summary>Estado de la orden abierta (Pendiente de aceptación, En reparación, En espera de refacción, Por aprobar entrega…)</summary>
     public string? EstadoOrden { get; set; }
     public int? OrdenId { get; set; }
     public string? OrdenFolio { get; set; }
@@ -266,6 +382,19 @@ public class EquipoElectricoDto
     public int? HorasPreventivo { get; set; }
     public int PeriodicidadDias { get; set; }
     public List<string> Acciones { get; set; } = new();
+    // ===== Versión 2 =====
+    public int? AreaId { get; set; }
+    public bool Activo { get; set; } = true;
+    /// <summary>Lectura del horómetro en el último preventivo y «próximo servicio por horas» (lectura + 5000 h)</summary>
+    public decimal? HorometroUltimoPreventivo { get; set; }
+    public decimal? ProximoServicioHoras { get; set; }
+    /// <summary>Solicitud de preventivo anticipado/adicional pendiente o autorizada (Anticipado / Adicional)</summary>
+    public SolicitudPreventivoDto? Solicitud { get; set; }
+    /// <summary>Ya tuvo un preventivo este mes (el siguiente requiere autorización)</summary>
+    public bool PreventivoEnElMes { get; set; }
+    /// <summary>Montos: solo Administrador y Encargado del taller</summary>
+    public decimal? CuotaEquipo { get; set; }
+    public decimal? SaldoArea { get; set; }
 }
 
 public class EquiposElectricosDto
@@ -275,6 +404,10 @@ public class EquiposElectricosDto
     public int Activas { get; set; }
     public int Capacidad { get; set; }
     public List<EquipoElectricoDto> Equipos { get; set; } = new();
+    /// <summary>El usuario ve montos (Administrador o Encargado del taller)</summary>
+    public bool VerMontos { get; set; }
+    /// <summary>Solicitudes de preventivo anticipado/adicional pendientes de autorizar (Administrador)</summary>
+    public int SolicitudesPendientes { get; set; }
 }
 
 /// <summary>Checklist preventivo de un tipo para configurarlo (Administrador)</summary>

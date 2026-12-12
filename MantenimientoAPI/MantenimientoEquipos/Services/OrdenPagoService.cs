@@ -124,6 +124,9 @@ public class OrdenPagoService
     public async Task<RegistroPago?> GenerarAsync(OrdenTrabajo o, string generadaPor)
     {
         if (o.TecnicoAsignadoId == null) return null;
+        // Equipos eléctricos (versión 2, 04-dic): los correctivos ya no generan orden de pago y la del preventivo nace
+        // al aprobarlo el Administrador, con la cuota del área (GenerarPreventivoElectricoAsync)
+        if (o.Flujo == EquiposElectricosService.Electrico) return null;
         if (await _db.RegistrosPago.AnyAsync(p => p.OrdenTrabajoId == o.Id)) return null;
 
         // Reporte 6: la empresa que atendió la orden (SELECCIÓN); las órdenes de antes usan la del técnico
@@ -176,6 +179,48 @@ public class OrdenPagoService
     }
 
     private static string Recortar(string texto, int max) => texto.Length > max ? texto[..max] : texto;
+
+    /// <summary>
+    /// Equipos eléctricos (versión 2): orden de pago del preventivo aprobado por el Administrador, por la cuota por
+    /// equipo del área (monto anual ÷ 12 ÷ equipos activos del área). Se guarda para tener su Id (el descuento del
+    /// saldo del área la referencia); va dentro de la transacción de la aprobación.
+    /// </summary>
+    public async Task<RegistroPago?> GenerarPreventivoElectricoAsync(OrdenTrabajo o, CuotaArea cuota, string equipo, string generadaPor)
+    {
+        if (o.TecnicoAsignadoId == null) return null;
+        if (await _db.RegistrosPago.AnyAsync(p => p.OrdenTrabajoId == o.Id)) return null;
+        var monto = Math.Round(cuota.CuotaEquipo, 2, MidpointRounding.AwayFromZero);
+        var pago = new RegistroPago
+        {
+            OrdenTrabajoId = o.Id,
+            TecnicoId = o.TecnicoAsignadoId.Value,
+            EmpresaId = o.EmpresaId,
+            Flujo = EquiposElectricosService.Electrico,
+            AreaId = cuota.AreaId,
+            PolizaAreaId = cuota.PolizaAreaId,
+            HorasTrabajadas = 1,
+            TarifaHora = monto,
+            CostoManoObra = monto,
+            CostoRefacciones = 0,
+            OtrosCostos = 0,
+            MontoTotal = monto,
+            Estado = EstadoPagoEnum.Pendiente,
+            Notas = Recortar($"Preventivo {o.Folio} aprobado ({generadaPor}). Cuota de la póliza del área {cuota.Area}: "
+                             + $"{cuota.MontoAnual:N2} anual ÷ 12 ÷ {Math.Max(cuota.EquiposActivos, 1)} equipo(s) = {cuota.CuotaEquipo:N4}", 300),
+            FechaRegistro = DateTime.UtcNow
+        };
+        pago.Actividades.Add(new RegistroPagoActividad
+        {
+            Orden = 1,
+            Descripcion = Recortar($"Mantenimiento preventivo {equipo} — cuota mensual por equipo, área {cuota.Area}", 200),
+            Cantidad = 1,
+            CostoUnitario = monto,
+            Subtotal = monto
+        });
+        _db.RegistrosPago.Add(pago);
+        await _db.SaveChangesAsync();
+        return pago;
+    }
 
     public async Task<DetalleOrdenPagoDto?> DetalleAsync(int pagoId)
     {

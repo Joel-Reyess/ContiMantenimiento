@@ -21,18 +21,21 @@ namespace MantenimientoEquipos.Services;
 ///  * Preventivo: cada N días o N horas (lo que ocurra primero), ventana de 7 días; solo un Técnico lo inicia;
 ///    checklist jerárquico (Buen estado / Mal estado) › traslado › liberación › documento › COMPLETADO. Si el checklist
 ///    revela una falla, el técnico reclasifica la misma orden a correctiva.
-///  * El Líder no hace nada en el sistema en la entrega: solo firma el documento físico.
-/// Estado del equipo: Operativo / Fuera de servicio (Pendiente de ingreso, En reparación, En mantenimiento).
+///  * VERSIÓN 2 (04-dic-2026, EQE-21 a EQE-32): la firma y el documento físico se sustituyen por la aprobación de la
+///    entrega del Líder desde su cuenta (o del Administrador en su lugar, con motivo); los correctivos ya no generan
+///    orden de pago ni dependen de saldo; el preventivo paga la cuota por equipo de la póliza de su área al aprobarlo
+///    el Administrador (validación por ítem); refacciones con cotización, orden de compra, factura y entrada a
+///    inventario (En espera de refacción); fotos del antes y del después; preventivo anticipado (5000 h) o adicional
+///    con autorización; garantía; Encargado del taller. Ver los archivos EquiposElectricosService.*.cs.
+/// Estado del equipo: Operativo / Fuera de servicio (Pendiente de ingreso, En reparación, En espera de refacción, En mantenimiento).
 /// </summary>
-public class EquiposElectricosService
+public partial class EquiposElectricosService
 {
     public const string Electrico = "Electrico";
     public const string Contenedor = "Contenedor";
     public const string ClaveHorasAvisoDocumento = "Electrico.HorasAvisoDocumento";
     private const int VentanaDias = 7;
     private const int PeriodicidadPorDefecto = 30;
-    private static readonly string[] ExtensionesDocumento = { ".jpg", ".jpeg", ".png", ".pdf" };
-    private const long MaxBytesDocumento = 10 * 1024 * 1024;
     private static readonly string[] Listas = { ListaCatalogo.TipoReporte, ListaCatalogo.Categoria, ListaCatalogo.Componente, ListaCatalogo.TipoFalla };
 
     private static readonly EstadoOrdenTrabajoEnum[] Cerradas =
@@ -46,11 +49,14 @@ public class EquiposElectricosService
     private readonly SeleccionService _seleccion;
     private readonly ElectricoAvisos _avisos;
     private readonly IWebHostEnvironment _env;
+    private readonly PolizasService _polizas;
 
     public EquiposElectricosService(MantenimientoDbContext db, OrdenTrabajoService ordenes, MaterialesOrdenService materiales,
-        OrdenPagoService pagos, PresupuestoService presupuesto, SeleccionService seleccion, ElectricoAvisos avisos, IWebHostEnvironment env)
+        OrdenPagoService pagos, PresupuestoService presupuesto, SeleccionService seleccion, ElectricoAvisos avisos, IWebHostEnvironment env,
+        PolizasService polizas)
     {
         _db = db;
+        _polizas = polizas;
         _ordenes = ordenes;
         _materiales = materiales;
         _pagos = pagos;
@@ -81,11 +87,11 @@ public class EquiposElectricosService
         $"{tipo ?? "equipo"} {(string.IsNullOrWhiteSpace(numeroEconomico) ? codigo : numeroEconomico)}".Trim();
 
     /// <summary>
-    /// Área del Líder (Users.AreaId): solo ve, reporta y recibe los equipos de su área. null = no es Líder, o es un
-    /// Líder sin área registrada (ve todos los equipos eléctricos, como antes de la versión final).
+    /// Área del Líder u Operador (Users.AreaId): solo ve (y el Líder reporta y recibe) los equipos de su área. null = no
+    /// es Líder ni Operador, o no tiene área registrada (ve todos los equipos eléctricos, como antes de la versión final).
     /// </summary>
     public async Task<int?> AreaLiderAsync(UsuarioFlujo u) =>
-        u.Es("Lider") && !u.EsAdmin && !u.Es("Tecnico")
+        u.Es("Lider", "Operador") && !u.EsAdmin && !u.Es("Tecnico")
             ? await _db.Users.Where(x => x.Id == u.Id).Select(x => x.AreaId).FirstOrDefaultAsync()
             : null;
 
@@ -119,52 +125,78 @@ public class EquiposElectricosService
         : await _db.Users.Where(x => x.AreaId == areaId && x.Status == UserStatusEnum.Activo && x.Roles.Any(r => r.Nombre == "Lider"))
             .OrderBy(x => x.NombreCompleto).Select(x => new OpcionDto { Id = x.Id, Nombre = x.NombreCompleto }).ToListAsync();
 
-    /// <summary>Sin saldo de la empresa (mayor a $0 mientras no haya precios) no se crea el reporte ni se inicia el preventivo</summary>
-    private async Task ExigirSaldoAsync(Empresa proveedor, Vehiculo v, string? tipoNombre, UsuarioFlujo u)
+    /// <summary>
+    /// Versión 2: el preventivo solo inicia si el saldo del área (póliza preventiva vigente) cubre la cuota por equipo.
+    /// Los preventivos del área ya iniciados y aún sin aprobar cuentan como comprometidos, para que el saldo no quede
+    /// negativo al aprobarlos. Sin excepciones; los correctivos nunca dependen del saldo. El aviso de saldo insuficiente
+    /// lo manda quien llama, después de deshacer su transacción (si no, el aviso se pierde con el rollback).
+    /// </summary>
+    private async Task<CuotaArea> ExigirSaldoAreaAsync(Empresa proveedor, Vehiculo v, string? tipoNombre, UsuarioFlujo u)
     {
-        var s = await _presupuesto.SaldoAsync(proveedor.Id);
-        if (s.Saldo > 0) return;
         var equipo = Nombre(tipoNombre, v.NumeroEconomico, v.Codigo);
-        await _avisos.SaldoInsuficienteAsync(v.Id, proveedor.Nombre, u.Id);
-        throw new FlujoException($"No se pudo crear la orden del equipo {equipo}: la empresa {proveedor.Nombre} no tiene saldo suficiente.", 409, "SaldoInsuficiente");
+        if (v.AreaId == null)
+            throw new FlujoException($"El equipo {equipo} no tiene área asignada: el Administrador debe asignarla para cobrar la cuota de la póliza.", 409, "SinArea");
+        var cuota = await _polizas.CuotaVigenteAsync(proveedor.Id, v.AreaId.Value);
+        var area = cuota?.Area ?? await _db.Areas.Where(a => a.Id == v.AreaId).Select(a => a.Nombre).FirstOrDefaultAsync() ?? "del equipo";
+        if (cuota == null)
+            throw new FlujoException($"No se pudo iniciar el preventivo del equipo {equipo}: el área {area} no tiene póliza preventiva vigente.", 409, "SinPoliza");
+        var comprometidas = await _db.OrdenesTrabajo
+            .Where(o => o.Flujo == Electrico && o.TipoMantenimiento == "Preventivo" && !Cerradas.Contains(o.Estado) && o.VehiculoId != v.Id
+                        && o.Vehiculo.AreaId == v.AreaId && !_db.RegistrosPago.Any(p => p.OrdenTrabajoId == o.Id))
+            .CountAsync();
+        var disponible = cuota.Saldo - comprometidas * cuota.CuotaEquipo;
+        if (disponible >= cuota.CuotaEquipo) return cuota;
+        throw new FlujoException($"No se pudo iniciar el preventivo del equipo {equipo}: el área {area} no cubre la cuota por equipo.", 409, "SaldoInsuficiente");
     }
+
+    /// <summary>
+    /// Orden que tiene al equipo fuera de servicio (bloquea otro reporte o preventivo): abierta y sin entrega aprobada.
+    /// Las órdenes Disponibles / En validación ya tienen el equipo Operativo.
+    /// </summary>
+    private IQueryable<OrdenTrabajo> Bloqueantes(int vehiculoId) =>
+        _db.OrdenesTrabajo.Where(o => o.VehiculoId == vehiculoId && !Cerradas.Contains(o.Estado) && o.FechaAprobacionEntrega == null);
 
     // ===================== Estado del equipo, de la orden y del preventivo =====================
 
-    /// <summary>Operativo también cuando el técnico ya registró la firma y liberó el equipo (falta solo el documento)</summary>
+    /// <summary>Operativo desde que se aprueba la entrega (Disponible, En validación); si no, Fuera de servicio con su subestado</summary>
     public static (string Estado, string? Subestado) EstadoEquipo(OrdenTrabajo? abierta)
     {
         if (abierta == null || abierta.FechaAprobacionEntrega != null) return ("Operativo", null);
         if (abierta.FechaIngresoTaller == null) return ("Fuera de servicio", "Pendiente de ingreso");
+        if (abierta.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones) return ("Fuera de servicio", "En espera de refacción");
         return ("Fuera de servicio", abierta.TipoMantenimiento == "Preventivo" ? "En mantenimiento" : "En reparación");
     }
 
-    /// <summary>Estado de la orden según la tabla "Estados de la orden de trabajo" del documento</summary>
+    /// <summary>Estado de la orden según la tabla "Estados de la orden de trabajo" del documento (versión 2)</summary>
     public static string EstadoOrden(OrdenTrabajo o)
     {
         var preventivo = o.TipoMantenimiento == "Preventivo";
+        if (o.FechaRechazoDefinitivo != null) return "Rechazado";
         if (o.Estado == EstadoOrdenTrabajoEnum.Cancelada) return "Cancelada";
-        if (o.Estado is EstadoOrdenTrabajoEnum.Validada or EstadoOrdenTrabajoEnum.Entregado) return preventivo ? "Completado" : "Disponible";
-        if (o.FechaAprobacionEntrega != null) return "Liberada, pendiente de documento";
-        if (o.FechaTrasladoArea != null) return "Por firmar";
+        if (o.Estado is EstadoOrdenTrabajoEnum.Validada or EstadoOrdenTrabajoEnum.Entregado)
+            return preventivo ? "Completado" : "Cerrada";
+        if (o.FechaEnValidacion != null) return "En validación";
+        if (o.FechaAprobacionEntrega != null) return "Disponible";
+        if (o.FechaTrasladoArea != null) return "Por aprobar entrega";
         if (o.FechaAceptacion == null) return "Pendiente de aceptación";
         if (o.FechaIngresoTaller == null) return "Aceptada, por ingresar";
         if (preventivo) return "En proceso";
         if (o.FechaInspeccionPrevia == null) return "Inspección previa";
+        if (o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones) return "En espera de refacción";
         if (o.FechaFinReparacion != null || o.Estado == EstadoOrdenTrabajoEnum.Completada) return "En pruebas";
         return "En reparación";
     }
 
-    private static bool HorasAlcanzadas(decimal? horometro, decimal? base_, int? horas) =>
-        horas is > 0 && horometro.HasValue && base_.HasValue && horometro.Value - base_.Value >= horas.Value;
-
-    /// <summary>Programado, Pendiente (ventana de 7 días u horas alcanzadas), En proceso o Vencido</summary>
+    /// <summary>
+    /// Programado, Pendiente (ventana de 7 días), En proceso o Vencido. Versión 2: el horómetro es informativo y no
+    /// habilita solo el preventivo; por horas se usa «Solicitar preventivo anticipado» (lo autoriza el Administrador).
+    /// </summary>
     public static (string Estado, int? Dias) EstadoPreventivo(Vehiculo v, int? horasTipo, bool preventivoAbierto, DateTime hoy)
     {
         if (preventivoAbierto) return ("En proceso", null);
         int? dias = v.ProximoMantenimiento.HasValue ? (v.ProximoMantenimiento.Value.Date - hoy.Date).Days : null;
         if (dias < 0) return ("Vencido", dias);
-        if (dias <= VentanaDias || HorasAlcanzadas(v.Horometro, v.HorometroUltimoPreventivo, horasTipo)) return ("Pendiente", dias);
+        if (dias <= VentanaDias) return ("Pendiente", dias);
         return ("Programado", dias);
     }
 
@@ -172,8 +204,8 @@ public class EquiposElectricosService
 
     /// <summary>
     /// Antes de crear el reporte: si el vehículo es eléctrico valida quién reporta (Líder de su área o Técnico del
-    /// proveedor; el Operador y el Administrador no), el tipo de reporte y la descripción, que el equipo esté
-    /// Operativo y sin orden abierta, y que la empresa tenga saldo. Devuelve el tipo de reporte del catálogo, o null
+    /// proveedor; el Operador y el Administrador no), el tipo de reporte y la descripción, y que el equipo esté
+    /// Operativo y sin orden abierta. Versión 2: el reporte nunca depende del saldo. Devuelve el tipo de reporte del catálogo, o null
     /// si el vehículo es de contenedores (sigue su flujo).
     /// </summary>
     public async Task<string?> ValidarReporteAsync(string? codigoVehiculo, string? tipoReporte, string? descripcion, UsuarioFlujo u)
@@ -205,11 +237,9 @@ public class EquiposElectricosService
             ?? throw new FlujoException("El tipo de reporte no está en el catálogo.", 400, "TipoReporteObligatorio");
         if (Limpio(descripcion) == null) throw new FlujoException("Escribe la descripción de la falla.", 400, "DescripcionObligatoria");
 
-        var abierta = await _db.OrdenesTrabajo.Where(o => o.VehiculoId == v.Id && !Cerradas.Contains(o.Estado))
-            .Select(o => o.Folio).FirstOrDefaultAsync();
+        var abierta = await Bloqueantes(v.Id).Select(o => o.Folio).FirstOrDefaultAsync();
         if (abierta != null)
-            throw new FlujoException($"El equipo ya tiene la orden {abierta} abierta: no puede recibir otro reporte hasta que se cierre.", 409, "EquipoFueraDeServicio");
-        await ExigirSaldoAsync(proveedor, v, tipo.Nombre, u);
+            throw new FlujoException($"El equipo ya tiene la orden {abierta} abierta: no puede recibir otro reporte hasta que se entregue.", 409, "EquipoFueraDeServicio");
         return opcion;
     }
 
@@ -399,8 +429,18 @@ public class EquiposElectricosService
         if (req.Fallas.Count == 0)
             throw new FlujoException("Registra al menos una falla (categoría, componente y tipo de falla) para pasar a reparación.", 400, "FallaObligatoria");
         var fallas = new List<DiagnosticoFalla>();
-        foreach (var f in req.Fallas) fallas.Add(await ArmarFallaAsync(o, f, u));
+        var fotos = new List<List<EvidenciaFotografica>>();
+        foreach (var f in req.Fallas)
+        {
+            fallas.Add(await ArmarFallaAsync(o, f, u));
+            fotos.Add(await FotosAntesSueltasAsync(o, f.FotosAntes, req.Fallas.Count > 1 ? $"la falla {fallas.Count}" : "la falla"));
+        }
+        if (fotos.SelectMany(x => x).GroupBy(x => x.Id).Any(g => g.Count() > 1))
+            throw new FlujoException("Cada foto del antes va con una sola falla.", 400, "FotoRepetida");
         _db.DiagnosticoFallas.AddRange(fallas);
+        await _db.SaveChangesAsync();
+        for (var i = 0; i < fallas.Count; i++)
+            foreach (var foto in fotos[i]) foto.DiagnosticoFallaId = fallas[i].Id;
 
         o.Horometro = h;
         o.Vehiculo.Horometro = h;
@@ -418,18 +458,26 @@ public class EquiposElectricosService
         return Resultado(o, "Inspección previa registrada. La orden pasa a reparación: marca cada falla como resuelta.");
     }
 
+    /// <summary>En reparación (versión 2: En espera de refacción detiene la reparación hasta que la pieza entra a inventario)</summary>
     private static bool EnReparacion(OrdenTrabajo o) =>
         o.TipoMantenimiento != "Preventivo" && o.FechaInspeccionPrevia != null && o.FechaFinReparacion == null
-        && (o.Estado == EstadoOrdenTrabajoEnum.EnProceso || o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones);
+        && o.Estado == EstadoOrdenTrabajoEnum.EnProceso;
+
+    private static string MensajeNoReparacion(OrdenTrabajo o) => o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones
+        ? "La orden está en espera de refacción: la reparación continúa cuando la pieza entra a inventario."
+        : "La orden no está en reparación.";
 
     /// <summary>En reparación: otra falla encontrada (o el diagnóstico de un preventivo reclasificado)</summary>
     public async Task<ResultadoFlujoDto> AgregarFallaAsync(int ordenId, FallaRequest req, UsuarioFlujo u)
     {
         var o = await CargarAsync(ordenId);
         ExigirTecnico(o, u);
-        if (!EnReparacion(o)) throw new FlujoException("Las fallas se agregan mientras la orden está en reparación.");
+        if (!EnReparacion(o)) throw new FlujoException(o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones ? MensajeNoReparacion(o) : "Las fallas se agregan mientras la orden está en reparación.");
         var f = await ArmarFallaAsync(o, req, u);
+        var fotos = await FotosAntesSueltasAsync(o, req.FotosAntes, "la falla");
         _db.DiagnosticoFallas.Add(f);
+        await _db.SaveChangesAsync();
+        foreach (var foto in fotos) foto.DiagnosticoFallaId = f.Id;
         o.UpdatedAt = DateTime.UtcNow;
         Registrar(o.ReporteFallaId, o.Id, "REPARACION", "FallaAgregada", u, Resumen(f));
         await _db.SaveChangesAsync();
@@ -442,9 +490,14 @@ public class EquiposElectricosService
     {
         var o = await CargarAsync(ordenId);
         ExigirTecnico(o, u);
-        if (!EnReparacion(o)) throw new FlujoException("Las fallas se marcan mientras la orden está en reparación.");
+        if (!EnReparacion(o)) throw new FlujoException(o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones ? MensajeNoReparacion(o) : "Las fallas se marcan mientras la orden está en reparación.");
         var f = await _db.DiagnosticoFallas.FirstOrDefaultAsync(x => x.Id == fallaId && x.OrdenTrabajoId == o.Id)
                 ?? throw new FlujoException("Falla no encontrada en esta orden.", 404);
+        // Versión 2 (EQE-26): resuelta lleva foto del después; si no se resolvió, la observación explica por qué
+        if (req.Resuelta && !await _db.EvidenciasFotograficas.AnyAsync(x => x.DiagnosticoFallaId == f.Id && x.Momento == MomentoDespues))
+            throw new FlujoException("Sube la foto del después de la falla para marcarla como resuelta.", 400, "FotoDespuesObligatoria");
+        if (!req.Resuelta && Limpio(req.Observacion) == null)
+            throw new FlujoException("Escribe por qué la falla no se resolvió.", 400, "ObservacionObligatoria");
         f.Resuelta = req.Resuelta;
         f.FechaResuelta = req.Resuelta ? DateTime.UtcNow : null;
         f.ObservacionResolucion = Recortar(Limpio(req.Observacion), 500);
@@ -460,7 +513,7 @@ public class EquiposElectricosService
     {
         var o = await CargarAsync(ordenId);
         ExigirTecnico(o, u);
-        if (!EnReparacion(o)) throw new FlujoException(o.FechaFinReparacion != null ? "La reparación ya se terminó: registra las pruebas." : "La orden no está en reparación.");
+        if (!EnReparacion(o)) throw new FlujoException(o.FechaFinReparacion != null ? "La reparación ya se terminó: registra las pruebas." : MensajeNoReparacion(o));
         var fallas = await _db.DiagnosticoFallas.Where(x => x.OrdenTrabajoId == o.Id).ToListAsync();
         if (fallas.Count == 0)
             throw new FlujoException("Registra el diagnóstico (al menos una falla) antes de pasar a pruebas.", 400, "FallaObligatoria");
@@ -530,8 +583,12 @@ public class EquiposElectricosService
             var res = Limpio(r.Resultado);
             if (res != null && res != "Bueno" && res != "Malo")
                 throw new FlujoException("El resultado de cada actividad es Buen estado o Mal estado.", 400);
+            var salida = Limpio(r.Salida);
+            if (salida != null && salida != SalidaReparacionMenor && salida != SalidaRequiereReparacion)
+                throw new FlujoException("La salida del Mal estado es «Reparación menor» o «Requiere reparación».", 400);
             f.Resultado = res;
             f.Observacion = Recortar(Limpio(r.Observacion), 500);
+            f.Salida = res == "Malo" ? salida : null;
         }
         if (Limpio(req.TipoRevision) is { } tipoRev) o.TipoRevision = Recortar(tipoRev, 20);
         o.CodigoFallaEncontrado = req.CodigoFallaEncontrado;
@@ -548,16 +605,23 @@ public class EquiposElectricosService
             return Resultado(o, $"Checklist guardado ({hechas} de {filas.Count} actividades).");
         }
 
-        var faltan = filas.Count(x => x.Resultado == null);
-        if (faltan > 0) throw new FlujoException($"Faltan {faltan} actividad(es) por revisar: la orden no se puede finalizar hasta que todas tengan resultado.", 400, "ChecklistIncompleto");
-        var sinObs = filas.Where(x => x.Resultado == "Malo" && x.Observacion == null).Select(x => x.Numero).ToList();
-        if (sinObs.Count > 0) throw new FlujoException($"Escribe la observación de las actividades en mal estado ({string.Join(", ", sinObs)}).", 400, "ObservacionObligatoria");
+        await ValidarChecklistCompletoAsync(filas);
+        var requieren = filas.Where(x => x.Resultado == "Malo" && x.Salida == SalidaRequiereReparacion).Select(x => x.Numero).ToList();
+        if (requieren.Count > 0)
+            throw new FlujoException($"Hay {requieren.Count} actividad(es) que requieren reparación ({string.Join(", ", requieren)}): reclasifica la orden a correctivo.", 409, "RequiereReparacion");
+        var sinDespues = new List<string?>();
+        foreach (var x in filas.Where(x => x.Resultado == "Malo" && x.Salida == SalidaReparacionMenor))
+            if (!await _db.EvidenciasFotograficas.AnyAsync(e => e.PreventivoResultadoId == x.Id && e.Momento == MomentoDespues)) sinDespues.Add(x.Numero);
+        if (sinDespues.Count > 0)
+            throw new FlujoException($"Sube la foto del después de las reparaciones menores ({string.Join(", ", sinDespues)}).", 400, "FotoDespuesObligatoria");
         if (o.CodigoFallaEncontrado == null) throw new FlujoException("Indica si se encontró código de falla.", 400, "CodigoFalla");
         if (o.CodigoFallaEncontrado == true && (o.CodigoFalla == null || o.CodigoFallaResuelto == null))
             throw new FlujoException("Escribe el código de falla e indica si quedó resuelto.", 400, "CodigoFalla");
 
         o.Estado = EstadoOrdenTrabajoEnum.Completada;
         o.FechaFinalizacion = DateTime.UtcNow;
+        // Validación del Administrador (EQE-29): los ítems intervenidos quedan pendientes de revisar
+        foreach (var x in filas) x.EstadoValidacion = x.Resultado == "Malo" ? ValidacionPendiente : null;
         var minimos = await _materiales.DescontarAsync(o, u.Id);
         var malos = filas.Count(x => x.Resultado == "Malo");
         Registrar(o.ReporteFallaId, o.Id, "CHECKLIST", "Terminado", u,
@@ -573,6 +637,24 @@ public class EquiposElectricosService
             : $"Checklist terminado con {malos} actividad(es) en mal estado. Lleva el equipo a su área para la entrega.");
     }
 
+    /// <summary>Todas las actividades con resultado; cada Mal estado con observación, foto del antes y salida</summary>
+    private async Task ValidarChecklistCompletoAsync(List<PreventivoResultado> filas)
+    {
+        var faltan = filas.Count(x => x.Resultado == null);
+        if (faltan > 0) throw new FlujoException($"Faltan {faltan} actividad(es) por revisar: la orden no se puede finalizar hasta que todas tengan resultado.", 400, "ChecklistIncompleto");
+        var malos = filas.Where(x => x.Resultado == "Malo").ToList();
+        var sinObs = malos.Where(x => x.Observacion == null).Select(x => x.Numero).ToList();
+        if (sinObs.Count > 0) throw new FlujoException($"Escribe la observación de las actividades en mal estado ({string.Join(", ", sinObs)}).", 400, "ObservacionObligatoria");
+        var ids = malos.Select(x => x.Id).ToList();
+        var conFoto = await _db.EvidenciasFotograficas.Where(e => e.PreventivoResultadoId != null && ids.Contains(e.PreventivoResultadoId.Value) && e.Momento == MomentoAntes)
+            .Select(e => e.PreventivoResultadoId!.Value).Distinct().ToListAsync();
+        var sinFoto = malos.Where(x => !conFoto.Contains(x.Id)).Select(x => x.Numero).ToList();
+        if (sinFoto.Count > 0) throw new FlujoException($"Sube la foto del antes de las actividades en mal estado ({string.Join(", ", sinFoto)}).", 400, "FotoAntesObligatoria");
+        var sinSalida = malos.Where(x => x.Salida == null).Select(x => x.Numero).ToList();
+        if (sinSalida.Count > 0)
+            throw new FlujoException($"Indica la salida de cada actividad en mal estado, «Reparación menor» o «Requiere reparación» ({string.Join(", ", sinSalida)}).", 400, "SalidaObligatoria");
+    }
+
     /// <summary>
     /// Falla durante un preventivo: el técnico reclasifica la misma orden a correctiva (motivo obligatorio). El equipo
     /// sigue en el taller, la orden conserva el horómetro y el checklist, y continúa desde Reparación; el técnico
@@ -586,6 +668,8 @@ public class EquiposElectricosService
         if (o.TipoMantenimiento != "Preventivo") throw new FlujoException("Solo un preventivo se reclasifica a correctivo.");
         if (o.FechaIngresoTaller == null || o.Estado != EstadoOrdenTrabajoEnum.EnProceso)
             throw new FlujoException("El preventivo se reclasifica mientras está en proceso (con el equipo en el taller y el checklist abierto).");
+        // Versión 2: el checklist se completa antes de reclasificar (cada Mal estado con observación y foto del antes)
+        await ValidarChecklistCompletoAsync(await _db.PreventivoResultados.Where(x => x.OrdenTrabajoId == o.Id).ToListAsync());
         var ahora = DateTime.UtcNow;
         o.TipoMantenimiento = "Correctivo";
         o.FechaReclasificacion = ahora;
@@ -612,128 +696,21 @@ public class EquiposElectricosService
         o.UpdatedAt = DateTime.UtcNow;
         o.Vehiculo.Ubicacion = UbicacionVehiculoEnum.Piso;
         o.Vehiculo.UpdatedAt = DateTime.UtcNow;
-        Registrar(o.ReporteFallaId, o.Id, "TRASLADO_AREA", "Confirmado", u, "Equipo en su área; pendiente de la firma del Líder en el formato de entrega");
+        Registrar(o.ReporteFallaId, o.Id, "TRASLADO_AREA", "Confirmado", u, "Equipo en su área; por aprobar la entrega (Líder del área)");
         await _db.SaveChangesAsync();
         await _avisos.EnAreaAsync(o.Id, u.Id);
-        return Resultado(o, "Equipo en su área. Cuando el Líder firme el formato de entrega, registra la firma y libera el equipo.");
+        return Resultado(o, "Equipo en su área: queda Por aprobar entrega. El Líder del área la aprueba desde su cuenta.");
     }
 
     /// <summary>
-    /// El Líder del área firmó el documento físico: el técnico responsable lo registra y libera el equipo, que queda
-    /// Operativo. Es formal y no se deshace. La orden sigue abierta (y en el tope) hasta que se suba el documento.
+    /// Versión 2 (04-dic, EQE-24): la firma y el documento físico se sustituyen por la aprobación del Líder desde su
+    /// cuenta (AprobarEntregaAsync). Los endpoints viejos responden 410 para que una pantalla vieja no cierre órdenes.
     /// </summary>
-    public async Task<ResultadoFlujoDto> LiberarAsync(int ordenId, LiberarEquipoRequest req, UsuarioFlujo u)
-    {
-        var o = await CargarAsync(ordenId);
-        ExigirTecnico(o, u);
-        if (o.FechaTrasladoArea == null) throw new FlujoException("Primero lleva el equipo a su área.");
-        if (o.FechaAprobacionEntrega != null) throw new FlujoException("La firma ya se registró y el equipo ya está liberado.");
-        var lideres = await LideresAreaAsync(o.Vehiculo.AreaId);
-        string nombre;
-        int? liderId = null;
-        if (req.LiderId.HasValue)
-        {
-            var l = lideres.FirstOrDefault(x => x.Id == req.LiderId)
-                    ?? throw new FlujoException("Ese Líder no es del área del equipo: el documento lo firma un Líder del área.", 400, "LiderFueraDeArea");
-            nombre = l.Nombre;
-            liderId = l.Id;
-        }
-        else if (lideres.Count == 0 && Limpio(req.NombreLider) is { } n) nombre = Recortar(n, 150)!;
-        else throw new FlujoException(lideres.Count == 0 ? "Escribe el nombre del Líder que firmó el documento." : "Elige el Líder del área que firmó el documento.", 400, "LiderObligatorio");
+    public Task<ResultadoFlujoDto> LiberarAsync(int ordenId, LiberarEquipoRequest req, UsuarioFlujo u) =>
+        throw new FlujoException("La firma física ya no se registra: el Líder del área aprueba la entrega desde su cuenta.", 410, "FlujoV2");
 
-        var ahora = DateTime.UtcNow;
-        o.FechaAprobacionEntrega = ahora;
-        o.AprobacionEntregaPorId = u.Id;
-        o.LiderFirmaId = liderId;
-        o.NombreLiderFirma = nombre;
-        o.UltimoAvisoEntrega = ahora;
-        o.UpdatedAt = ahora;
-        o.Vehiculo.Estado = EstadoVehiculoEnum.Operativo;
-        o.Vehiculo.Ubicacion = UbicacionVehiculoEnum.Piso;
-        o.Vehiculo.UpdatedAt = ahora;
-        Registrar(o.ReporteFallaId, o.Id, "LIBERACION", "Liberado", u, $"Firma de {nombre} registrada; el equipo queda operativo");
-        await _db.SaveChangesAsync();
-        await _avisos.EquipoLiberadoAsync(o.Id, u.Id);
-        return Resultado(o, $"Firma registrada: el equipo {o.Vehiculo.Codigo} queda operativo. Sube el documento firmado para cerrar la orden.");
-    }
-
-    /// <summary>
-    /// El taller sube el documento de entrega firmado (después de registrar la firma y liberar; JPG/PNG/PDF, hasta 3
-    /// de 10 MB). Queda bloqueado y cierra la orden: Disponible, se libera el lugar del tope, orden de pago en $0 (sin
-    /// descuento de saldo) y, en preventivos, la siguiente fecha y el conteo de horas.
-    /// </summary>
-    public async Task<ResultadoFlujoDto> SubirDocumentoAsync(int ordenId, IReadOnlyList<IFormFile> archivos, UsuarioFlujo u)
-    {
-        var validos = archivos.Where(a => a != null && a.Length > 0).ToList();
-        if (validos.Count == 0) throw new FlujoException("Elige el documento de entrega firmado.", 400, "DocumentoObligatorio");
-        if (validos.Count > 3) throw new FlujoException("Puedes subir máximo 3 archivos.", 400);
-        foreach (var a in validos)
-        {
-            var ext = Path.GetExtension(a.FileName).ToLowerInvariant();
-            if (!ExtensionesDocumento.Contains(ext)) throw new FlujoException($"{a.FileName}: solo se aceptan JPG, PNG o PDF.", 400);
-            if (a.Length > MaxBytesDocumento) throw new FlujoException($"{a.FileName} pasa de 10 MB.", 400);
-        }
-
-        await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var o = await CargarAsync(ordenId);
-        ExigirTecnico(o, u);
-        if (o.FechaAprobacionEntrega == null)
-            throw new FlujoException("El documento se sube después de registrar la firma del Líder y liberar el equipo.", 409, "SinFirma");
-        if (o.FechaDocumentoEntrega != null) throw new FlujoException("El documento ya se cargó y no se puede modificar.", 409);
-
-        var carpeta = Path.Combine(_env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot"), "uploads", "entregas", o.Id.ToString());
-        Directory.CreateDirectory(carpeta);
-        foreach (var a in validos)
-        {
-            var ext = Path.GetExtension(a.FileName).ToLowerInvariant();
-            var nombre = $"{Guid.NewGuid():N}{ext}";
-            await using (var fs = File.Create(Path.Combine(carpeta, nombre)))
-                await a.CopyToAsync(fs);
-            _db.DocumentosEntrega.Add(new DocumentoEntrega
-            {
-                OrdenTrabajoId = o.Id, Url = $"/uploads/entregas/{o.Id}/{nombre}", NombreArchivo = Recortar(Path.GetFileName(a.FileName), 200)!,
-                TipoContenido = Recortar(a.ContentType, 100), Tamano = a.Length, SubidoPorId = u.Id, SubidoPorNombre = Recortar(u.Nombre, 150), Fecha = DateTime.UtcNow
-            });
-        }
-
-        var ahora = DateTime.UtcNow;
-        var preventivo = o.TipoMantenimiento == "Preventivo";
-        o.FechaDocumentoEntrega = ahora;
-        o.DocumentoEntregaPorId = u.Id;
-        o.Estado = EstadoOrdenTrabajoEnum.Validada;
-        o.FechaValidacion = ahora;
-        o.ValidadoPorId = o.AprobacionEntregaPorId;
-        o.UpdatedAt = ahora;
-        var v = o.Vehiculo;
-        v.Estado = EstadoVehiculoEnum.Operativo;
-        v.UltimoMantenimiento = ahora;
-        DateTime? proximo = null;
-        if (preventivo)
-        {
-            var dias = await _db.TiposVehiculo.Where(t => t.Id == (int)v.Tipo).Select(t => t.FrecuenciaMantenimientoDias).FirstOrDefaultAsync() ?? PeriodicidadPorDefecto;
-            var hoy = HoraLocal.DeUtc(ahora).Date;
-            proximo = hoy.AddDays(dias);
-            v.ProximoMantenimiento = proximo;
-            v.FechaUltimoPreventivo = hoy;
-            v.HorometroUltimoPreventivo = o.Horometro ?? v.Horometro;
-            v.UltimoAvisoPreventivo = null;
-            v.UltimoAvisoPreventivoTipo = null;
-        }
-        v.UpdatedAt = ahora;
-        Registrar(o.ReporteFallaId, o.Id, "DOCUMENTO", "DocumentoCargado", u, $"Documento firmado cargado ({validos.Count} archivo(s)); la orden se cierra");
-        Registrar(o.ReporteFallaId, o.Id, preventivo ? "COMPLETADO" : "DISPONIBLE", "Liberada", u, preventivo
-            ? $"Preventivo completado; próximo: {proximo:dd/MM/yyyy}" : "Orden cerrada; equipo operativo");
-        var pago = await _pagos.GenerarAsync(o, u.Nombre);
-        await _db.SaveChangesAsync();
-        await tx.CommitAsync();
-
-        await _avisos.OrdenCerradaAsync(o.Id, preventivo, proximo, u.Id);
-        if (pago != null) await _avisos.OrdenPagoAsync(o.Id, pago.Id, u.Id);
-        await _seleccion.CapacidadLiberadaAsync(o.EmpresaId, u.Id);
-        return Resultado(o, preventivo
-            ? $"Preventivo completado. Orden {o.Folio} cerrada; próximo preventivo: {proximo:dd/MM/yyyy}."
-            : $"Documento cargado. Orden {o.Folio} cerrada (DISPONIBLE).");
-    }
+    public Task<ResultadoFlujoDto> SubirDocumentoAsync(int ordenId, IReadOnlyList<IFormFile> archivos, UsuarioFlujo u) =>
+        throw new FlujoException("El documento firmado ya no se sube: la entrega la aprueba el Líder del área desde su cuenta.", 410, "FlujoV2");
 
     /// <summary>Correctivo: solo el Administrador la cancela y solo antes de la inspección previa (motivo obligatorio)</summary>
     public async Task<ResultadoFlujoDto> CancelarAsync(int ordenId, string? motivo, UsuarioFlujo u)
@@ -785,36 +762,68 @@ public class EquiposElectricosService
 
     // ===================== Preventivo programado =====================
 
-    /// <summary>Solo un Técnico del proveedor inicia el preventivo (ventana abierta, vencido u horas alcanzadas) y lo acepta</summary>
+    /// <summary>
+    /// Solo un Técnico del proveedor inicia el preventivo (y lo acepta). Versión 2 (EQE-28/30): dentro de la ventana de
+    /// 7 días o vencido, o antes con un preventivo anticipado (5000 h) autorizado por el Administrador; uno por equipo
+    /// al mes (el segundo requiere autorización; el anticipado cuenta como el del mes o, si ya se hizo, como el del
+    /// siguiente); sin otra orden abierta ni un preventivo en validación; tope de órdenes; y saldo del área de la póliza
+    /// mayor o igual a la cuota por equipo.
+    /// </summary>
     public async Task<ResultadoFlujoDto> IniciarPreventivoAsync(IniciarPreventivoRequest req, UsuarioFlujo u)
     {
         if (!u.Es("Tecnico")) throw new FlujoException("El preventivo solo lo inicia un técnico del proveedor de equipos eléctricos.", 403);
         await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var v = await _db.Vehiculos.FirstOrDefaultAsync(x => x.Id == req.VehiculoId) ?? throw new FlujoException("Equipo no encontrado.", 404);
+        var v = await _db.Vehiculos.FirstOrDefaultAsync(x => x.Id == req.VehiculoId && x.Activo) ?? throw new FlujoException("Equipo no encontrado.", 404);
         var tipo = await _db.TiposVehiculo.FirstOrDefaultAsync(t => t.Id == (int)v.Tipo);
         if (tipo == null || tipo.FlujoMantenimiento != Electrico) throw new FlujoException("El preventivo programado es para equipos eléctricos.", 400);
         var proveedor = await ProveedorAsync() ?? throw new FlujoException("No hay un proveedor de equipos eléctricos configurado (Empresas Proveedoras).");
         var empresaUsuario = await _db.Users.Where(x => x.Id == u.Id).Select(x => x.EmpresaId).FirstOrDefaultAsync();
         if (empresaUsuario != proveedor.Id) throw new FlujoException($"Solo los técnicos de {proveedor.Nombre} inician preventivos.", 403);
 
-        var abierta = await _db.OrdenesTrabajo.Where(o => o.VehiculoId == v.Id && !Cerradas.Contains(o.Estado)).Select(o => o.Folio).FirstOrDefaultAsync();
-        if (abierta != null) throw new FlujoException($"El equipo tiene la orden {abierta} abierta: el preventivo se inicia cuando se cierre.");
+        var abierta = await Bloqueantes(v.Id).Select(o => o.Folio).FirstOrDefaultAsync();
+        if (abierta != null) throw new FlujoException($"El equipo tiene la orden {abierta} abierta: el preventivo se inicia cuando se entregue.");
+        var enValidacion = await _db.OrdenesTrabajo
+            .Where(o => o.VehiculoId == v.Id && o.TipoMantenimiento == "Preventivo" && !Cerradas.Contains(o.Estado)).Select(o => o.Folio).FirstOrDefaultAsync();
+        if (enValidacion != null)
+            throw new FlujoException($"El preventivo anterior ({enValidacion}) está en validación del Administrador: el siguiente se inicia cuando se apruebe o se rechace.", 409, "PreventivoEnValidacion");
         var h = req.Horometro;
         if (h is null or <= 0) throw new FlujoException("Captura el horómetro actual del equipo.", 400, "HorometroObligatorio");
         if (v.Horometro.HasValue && h < v.Horometro) throw new FlujoException($"El horómetro no puede ser menor al último registrado ({v.Horometro:0.#} h).", 400, "HorometroMenor");
 
         var hoy = HoraLocal.Ahora.Date;
-        var porHoras = HorasAlcanzadas(h, v.HorometroUltimoPreventivo, tipo.HorasPreventivo);
         var (estado, _) = EstadoPreventivo(v, tipo.HorasPreventivo, false, hoy);
-        if (estado == "Programado" && !porHoras && !req.PorHoras)
-            throw new FlujoException(
-                $"El preventivo de este equipo está programado para el {v.ProximoMantenimiento:dd/MM/yyyy}: se habilita {VentanaDias} días antes" +
-                (tipo.HorasPreventivo is > 0 ? $" o cuando el taller confirme que se alcanzaron las {tipo.HorasPreventivo} horas." : "."), 409, "PreventivoProgramado");
+        var autorizadas = await _db.SolicitudesPreventivo.Where(x => x.VehiculoId == v.Id && x.Estado == SolicitudPreventivo.Autorizada).OrderBy(x => x.Id).ToListAsync();
+        SolicitudPreventivo? usada = null;
+        // Un preventivo por equipo al mes: el segundo requiere autorización (adicional), esté o no programado
+        var desdeMes = HoraLocal.AUtc(new DateTime(hoy.Year, hoy.Month, 1));
+        var delMes = await _db.OrdenesTrabajo
+            .Where(o => o.VehiculoId == v.Id && o.Flujo == Electrico && o.TipoMantenimiento == "Preventivo" && o.Estado != EstadoOrdenTrabajoEnum.Cancelada && o.FechaCreacion >= desdeMes)
+            .Select(o => o.Folio).FirstOrDefaultAsync();
+        if (delMes != null)
+            usada = autorizadas.FirstOrDefault(x => x.Tipo == SolicitudPreventivo.Adicional)
+                ?? throw new FlujoException($"El equipo ya tuvo un preventivo este mes ({delMes}): un segundo requiere autorización del Administrador («Solicitar preventivo adicional» con el motivo).", 409, "PreventivoDelMes");
+        else if (estado == "Programado")
+            usada = autorizadas.FirstOrDefault(x => x.Tipo == SolicitudPreventivo.Anticipado)
+                ?? throw new FlujoException(
+                    $"El preventivo de este equipo está programado para el {v.ProximoMantenimiento:dd/MM/yyyy}: se habilita {VentanaDias} días antes." +
+                    (tipo.HorasPreventivo is > 0 ? $" Si ya alcanzó las {tipo.HorasPreventivo:N0} horas, usa «Solicitar preventivo anticipado» (lo autoriza el Administrador)." : ""),
+                    409, "PreventivoProgramado");
 
         var (activas, capacidad) = await _seleccion.CapacidadAsync(proveedor.Id);
         if (activas >= capacidad)
             throw new FlujoException($"{proveedor.Nombre} tiene {activas} de {capacidad} órdenes activas (tope): no se pueden iniciar nuevas hasta liberar capacidad.", 409, "CapacidadEmpresa");
-        await ExigirSaldoAsync(proveedor, v, tipo.Nombre, u);
+        CuotaArea cuota;
+        try
+        {
+            cuota = await ExigirSaldoAreaAsync(proveedor, v, tipo.Nombre, u);
+        }
+        catch (FlujoException ex) when (ex.Codigo is "SaldoInsuficiente" or "SinPoliza")
+        {
+            await tx.RollbackAsync();
+            var area = await _db.Areas.Where(a => a.Id == v.AreaId).Select(a => a.Nombre).FirstOrDefaultAsync() ?? "del equipo";
+            await _avisos.SaldoInsuficienteAsync(v.Id, area, u.Id);
+            throw;
+        }
 
         var plantilla = await _db.ChecklistPreventivoCategorias.AsNoTracking()
             .Where(c => c.TipoVehiculoId == tipo.Id && c.Activo)
@@ -825,14 +834,15 @@ public class EquiposElectricosService
             throw new FlujoException($"El tipo {tipo.Nombre} no tiene checklist preventivo configurado (Configuración → Checklist preventivo).");
 
         var ahora = DateTime.UtcNow;
-        var revision = (porHoras || req.PorHoras) && estado == "Programado" ? $"{tipo.HorasPreventivo ?? 5000} horas" : "Mensual";
+        var revision = usada?.Tipo == SolicitudPreventivo.Anticipado ? $"{tipo.HorasPreventivo ?? 5000} horas"
+            : usada?.Tipo == SolicitudPreventivo.Adicional ? "Adicional" : "Mensual";
         var o = new OrdenTrabajo
         {
             Folio = await FolioGenerator.SiguienteAsync(_db.OrdenesTrabajo.Select(x => x.Folio), "OT"),
             VehiculoId = v.Id, CreadoPorId = u.Id, TecnicoAsignadoId = u.Id, EmpresaId = proveedor.Id,
             Estado = EstadoOrdenTrabajoEnum.Asignada, Prioridad = PrioridadEnum.Media, TipoMantenimiento = "Preventivo",
             Descripcion = $"Mantenimiento preventivo ({revision}) - {tipo.Nombre}",
-            Flujo = Electrico, Horometro = h, TipoRevision = revision,
+            Flujo = Electrico, Horometro = h, TipoRevision = revision, SolicitudPreventivoId = usada?.Id,
             FechaCreacion = ahora, FechaAsignacion = ahora, FechaAceptacion = ahora, FechaSeleccion = ahora, CreatedAt = ahora
         };
         _db.OrdenesTrabajo.Add(o);
@@ -845,10 +855,19 @@ public class EquiposElectricosService
                     OrdenTrabajoId = o.Id, ActividadId = a.Id, CategoriaNumero = c.Numero, Categoria = c.Nombre, Numero = a.Numero,
                     Descripcion = a.Descripcion, Orden = ++orden
                 });
+        // Las autorizaciones del equipo se consumen con este preventivo
+        foreach (var x in autorizadas)
+        {
+            x.Estado = SolicitudPreventivo.Usada;
+            x.OrdenTrabajoId = o.Id;
+        }
         v.Horometro = h;
         v.Estado = EstadoVehiculoEnum.FueraDeServicio;
         v.UpdatedAt = ahora;
-        Registrar(null, o.Id, "INICIO", "Iniciado", u, $"Preventivo {revision} iniciado y aceptado; horómetro {h:0.#} h" + (estado == "Vencido" ? " (estaba vencido)" : ""));
+        Registrar(null, o.Id, "INICIO", "Iniciado", u, $"Preventivo {revision} iniciado y aceptado; horómetro {h:0.#} h"
+            + (estado == "Vencido" ? " (estaba vencido)" : "")
+            + (usada != null ? $". Autorizado por el Administrador ({(usada.Tipo == SolicitudPreventivo.Anticipado ? "anticipado" : "segundo del mes")}): {usada.Motivo}" : "")
+            + $". Área {cuota.Area}");
         await _db.SaveChangesAsync();
         await tx.CommitAsync();
         await _seleccion.AvisarCapacidadAsync(proveedor.Id, u.Id);
@@ -898,36 +917,82 @@ public class EquiposElectricosService
             .Where(o => ids.Contains(o.VehiculoId) && o.Flujo == Electrico && o.TipoMantenimiento == "Preventivo" && o.Estado == EstadoOrdenTrabajoEnum.Validada)
             .GroupBy(o => o.VehiculoId).Select(g => new { g.Key, Fecha = g.Max(o => o.FechaValidacion) })
             .ToDictionaryAsync(x => x.Key, x => x.Fecha);
+        var hoy = HoraLocal.Ahora.Date;
+        var desdeMes = HoraLocal.AUtc(new DateTime(hoy.Year, hoy.Month, 1));
+        var conPreventivoMes = (await _db.OrdenesTrabajo.AsNoTracking()
+            .Where(o => ids.Contains(o.VehiculoId) && o.Flujo == Electrico && o.TipoMantenimiento == "Preventivo" && o.Estado != EstadoOrdenTrabajoEnum.Cancelada && o.FechaCreacion >= desdeMes)
+            .Select(o => o.VehiculoId).Distinct().ToListAsync()).ToHashSet();
+        var solicitudes = (await _db.SolicitudesPreventivo.AsNoTracking()
+                .Where(x => ids.Contains(x.VehiculoId) && (x.Estado == SolicitudPreventivo.Pendiente || x.Estado == SolicitudPreventivo.Autorizada))
+                .OrderByDescending(x => x.Id).ToListAsync())
+            .GroupBy(x => x.VehiculoId).ToDictionary(g => g.Key, g => g.First());
         var proveedor = await ProveedorAsync();
         var (activas, capacidad) = proveedor != null ? await _seleccion.CapacidadAsync(proveedor.Id) : (0, (await _presupuesto.LeerConfigAsync()).CapacidadMaxima);
         var empresaUsuario = u.Es("Tecnico") ? await _db.Users.Where(x => x.Id == u.Id).Select(x => x.EmpresaId).FirstOrDefaultAsync() : null;
         var tecnicoProveedor = u.Es("Tecnico") && proveedor != null && empresaUsuario == proveedor.Id;
         var verHorometro = u.EsAdmin || u.Es("Tecnico");
-        var hoy = HoraLocal.Ahora.Date;
+        var verMontos = await _polizas.VerMontosAsync(u);
+        // Cuota y saldo por área (solo Administrador y Encargado del taller)
+        var cuotas = new Dictionary<int, CuotaArea?>();
+        if (verMontos && proveedor != null)
+            foreach (var areaId in vehiculos.Where(v => v.AreaId != null).Select(v => v.AreaId!.Value).Distinct())
+                cuotas[areaId] = await _polizas.CuotaVigenteAsync(proveedor.Id, areaId);
 
-        var dto = new EquiposElectricosDto { Proveedor = proveedor?.Nombre, ProveedorId = proveedor?.Id, Activas = activas, Capacidad = capacidad };
+        var dto = new EquiposElectricosDto
+        {
+            Proveedor = proveedor?.Nombre, ProveedorId = proveedor?.Id, Activas = activas, Capacidad = capacidad, VerMontos = verMontos,
+            SolicitudesPendientes = u.EsAdmin ? await _db.SolicitudesPreventivo.CountAsync(x => x.Estado == SolicitudPreventivo.Pendiente) : 0
+        };
+        var nombres = await _db.Users.Where(x => solicitudes.Values.Select(s => s.SolicitadoPorId).Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.NombreCompleto);
         foreach (var v in vehiculos)
         {
             var t = tipos[(int)v.Tipo];
-            var abierta = abiertas.Where(o => o.VehiculoId == v.Id).OrderByDescending(o => o.Id).FirstOrDefault();
+            // La orden que tiene al equipo fuera de servicio va primero; si no, la que está en validación
+            var abierta = abiertas.Where(o => o.VehiculoId == v.Id).OrderBy(o => o.FechaAprobacionEntrega != null).ThenByDescending(o => o.Id).FirstOrDefault();
+            var bloquea = abierta != null && abierta.FechaAprobacionEntrega == null;
+            var preventivoAbierto = abiertas.Any(o => o.VehiculoId == v.Id && o.TipoMantenimiento == "Preventivo");
             var (estado, sub) = EstadoEquipo(abierta);
-            var (estadoPrev, dias) = EstadoPreventivo(v, t.HorasPreventivo, abierta?.TipoMantenimiento == "Preventivo", hoy);
+            var (estadoPrev, dias) = EstadoPreventivo(v, t.HorasPreventivo, preventivoAbierto, hoy);
             var porOrden = ultimos.GetValueOrDefault(v.Id);
+            var solicitud = solicitudes.GetValueOrDefault(v.Id);
+            var cuota = v.AreaId != null ? cuotas.GetValueOrDefault(v.AreaId.Value) : null;
             var item = new EquipoElectricoDto
             {
                 VehiculoId = v.Id, Codigo = v.Codigo, NumeroEconomico = v.NumeroEconomico, TipoId = (int)v.Tipo, Tipo = t.Nombre,
-                Area = v.Area?.Nombre, Marca = v.Marca, Modelo = v.Modelo, NumeroSerie = v.NumeroSerie,
+                Area = v.Area?.Nombre, AreaId = v.AreaId, Activo = v.Activo, Marca = v.Marca, Modelo = v.Modelo, NumeroSerie = v.NumeroSerie,
                 EstadoEquipo = estado, SubestadoEquipo = sub, EstadoOrden = abierta == null ? null : EstadoOrden(abierta),
                 OrdenId = abierta?.Id, OrdenFolio = abierta?.Folio, OrdenTipo = abierta?.TipoMantenimiento,
                 UltimoPreventivo = porOrden.HasValue && (v.FechaUltimoPreventivo == null || porOrden > v.FechaUltimoPreventivo) ? porOrden : v.FechaUltimoPreventivo,
                 ProximoPreventivo = v.ProximoMantenimiento, EstadoPreventivo = estadoPrev, DiasParaVencer = dias,
                 Horometro = verHorometro ? v.Horometro : null,
                 HorasDesdePreventivo = verHorometro && v.Horometro.HasValue && v.HorometroUltimoPreventivo.HasValue ? v.Horometro - v.HorometroUltimoPreventivo : null,
-                HorasPreventivo = t.HorasPreventivo, PeriodicidadDias = t.FrecuenciaMantenimientoDias ?? PeriodicidadPorDefecto
+                HorometroUltimoPreventivo = verHorometro ? v.HorometroUltimoPreventivo : null,
+                ProximoServicioHoras = verHorometro && v.HorometroUltimoPreventivo.HasValue && t.HorasPreventivo is > 0 ? v.HorometroUltimoPreventivo + t.HorasPreventivo : null,
+                HorasPreventivo = t.HorasPreventivo, PeriodicidadDias = t.FrecuenciaMantenimientoDias ?? PeriodicidadPorDefecto,
+                PreventivoEnElMes = conPreventivoMes.Contains(v.Id),
+                CuotaEquipo = cuota?.CuotaEquipo, SaldoArea = cuota?.Saldo,
+                Solicitud = solicitud == null || !(u.EsAdmin || tecnicoProveedor) ? null : new SolicitudPreventivoDto
+                {
+                    Id = solicitud.Id, VehiculoId = v.Id, Tipo = solicitud.Tipo, Motivo = solicitud.Motivo, Horometro = solicitud.Horometro, Estado = solicitud.Estado,
+                    SolicitadoPor = solicitud.SolicitadoPorId.HasValue ? nombres.GetValueOrDefault(solicitud.SolicitadoPorId.Value) ?? solicitud.SolicitadoPorNombre : solicitud.SolicitadoPorNombre,
+                    FechaSolicitud = solicitud.FechaSolicitud, ResueltaPor = solicitud.ResueltaPorNombre, FechaResolucion = solicitud.FechaResolucion
+                }
             };
-            if (abierta == null && (u.Es("Lider") || tecnicoProveedor)) item.Acciones.Add("reportar");
-            if (abierta == null && tecnicoProveedor) item.Acciones.Add("iniciarPreventivo");
-            if (u.EsAdmin) item.Acciones.Add("ajustarFecha");
+            if (!bloquea && (u.Es("Lider") || tecnicoProveedor)) item.Acciones.Add("reportar");
+            if (!bloquea && !preventivoAbierto && tecnicoProveedor)
+            {
+                var autorizada = solicitud?.Estado == SolicitudPreventivo.Autorizada;
+                var enVentana = estadoPrev is "Pendiente" or "Vencido";
+                if ((enVentana && (!item.PreventivoEnElMes || (autorizada && solicitud!.Tipo == SolicitudPreventivo.Adicional)))
+                    || (autorizada && solicitud!.Tipo == SolicitudPreventivo.Anticipado))
+                    item.Acciones.Add("iniciarPreventivo");
+                if (solicitud == null) item.Acciones.Add("solicitarPreventivo");
+            }
+            if (u.EsAdmin)
+            {
+                item.Acciones.Add("ajustarFecha");
+                if (solicitud?.Estado == SolicitudPreventivo.Pendiente) item.Acciones.Add("resolverSolicitud");
+            }
             dto.Equipos.Add(item);
         }
         return dto;
@@ -943,7 +1008,7 @@ public class EquiposElectricosService
 
         var preventivo = o.TipoMantenimiento == "Preventivo";
         var reclasificada = o.FechaReclasificacion != null;
-        var ids = new[] { r?.ReportadoPorId, o.CreadoPorId, o.TecnicoAsignadoId, o.AprobacionEntregaPorId, o.DocumentoEntregaPorId }
+        var ids = new[] { r?.ReportadoPorId, o.CreadoPorId, o.TecnicoAsignadoId, o.AprobacionEntregaPorId, o.DocumentoEntregaPorId, o.AprobacionFinalPorId, o.GarantiaPorId, o.ValidadoPorId }
             .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
         var usuarios = await _db.Users.Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.NombreCompleto);
         string? Nombre(int? id) => id.HasValue && usuarios.TryGetValue(id.Value, out var n) ? n : null;
@@ -960,6 +1025,7 @@ public class EquiposElectricosService
         var cerrada = o.Estado == EstadoOrdenTrabajoEnum.Validada || o.Estado == EstadoOrdenTrabajoEnum.Entregado;
         var tecnico = Nombre(o.TecnicoAsignadoId);
         var pruebasFallidas = historial.LastOrDefault(h => h.Etapa == "PRUEBAS");
+        var ultimoRechazo = historial.LastOrDefault(h => h.Etapa == "APROBACION_ENTREGA" && h.Accion == "Rechazada");
         var (estadoEq, subEq) = EstadoEquipo(cerrada || cancelada ? null : o);
         var verHorometro = u.EsAdmin || u.Es("Tecnico");
         var fallas = await _db.DiagnosticoFallas.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id).OrderBy(x => x.Id).ToListAsync();
@@ -1005,12 +1071,18 @@ public class EquiposElectricosService
             var reparando = o.FechaInspeccionPrevia != null && o.FechaFinReparacion == null && o.Estado != EstadoOrdenTrabajoEnum.Completada && !cerrada;
             var resueltas = fallas.Count(x => x.Resuelta);
             if (o.FechaInspeccionPrevia == null) Etapa("REPARACION", "REPARACIÓN", "inactiva", "Técnico");
+            else if (reparando && o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones)
+                Etapa("REPARACION", "REPARACIÓN", "bloqueada", "Espera refacción", tecnico,
+                    "En espera de refacción: la reparación continúa cuando todas las piezas solicitadas entren a inventario.");
             else if (reparando) Etapa("REPARACION", "REPARACIÓN", "pendiente", $"{resueltas} de {fallas.Count}", tecnico,
-                pruebasFallidas?.Accion == "NoAprobadas" ? $"Las pruebas no se aprobaron: {pruebasFallidas.Detalle}" : "Marca cada falla como resuelta y registra las refacciones utilizadas.");
+                pruebasFallidas?.Accion == "NoAprobadas" ? $"Las pruebas no se aprobaron: {pruebasFallidas.Detalle}"
+                : ultimoRechazo != null && ultimoRechazo.Fecha > (o.FechaPruebas ?? DateTime.MinValue) ? $"El Líder rechazó la entrega: {ultimoRechazo.Detalle}"
+                : "Marca cada falla como resuelta (con foto del después) o explica por qué no; si necesitas una pieza, solicita la refacción.");
             else Etapa("REPARACION", "REPARACIÓN", "completada", "Terminada", tecnico, $"{resueltas} de {fallas.Count} falla(s) resuelta(s).", o.FechaFinReparacion ?? o.FechaPruebas);
 
             if (o.FechaPruebas != null) Etapa("PRUEBAS", "PRUEBAS", "completada", "Aprobadas", tecnico, o.ResultadoPruebas, o.FechaPruebas);
-            else if (o.FechaFinReparacion != null) Etapa("PRUEBAS", "PRUEBAS", "pendiente", "En pruebas", tecnico, "Verifica que la falla quedó corregida (calibración y parámetros).", o.FechaFinReparacion);
+            else if (o.FechaFinReparacion != null) Etapa("PRUEBAS", "PRUEBAS", "pendiente", "En pruebas", tecnico,
+                ultimoRechazo != null && ultimoRechazo.Fecha > o.FechaFinReparacion ? $"El Líder rechazó la entrega: {ultimoRechazo.Detalle}" : "Verifica que la falla quedó corregida (calibración y parámetros).", o.FechaFinReparacion);
             else if (pruebasFallidas?.Accion == "NoAprobadas") Etapa("PRUEBAS", "PRUEBAS", "rechazada", "No aprobadas", tecnico, pruebasFallidas.Detalle, pruebasFallidas.Fecha);
             else Etapa("PRUEBAS", "PRUEBAS", "inactiva", "Técnico");
         }
@@ -1023,37 +1095,80 @@ public class EquiposElectricosService
             var filas = await _db.PreventivoResultados.CountAsync(x => x.OrdenTrabajoId == o.Id);
             var hechas = await _db.PreventivoResultados.CountAsync(x => x.OrdenTrabajoId == o.Id && x.Resultado != null);
             if (o.FechaIngresoTaller == null) Etapa("CHECKLIST", "CHECKLIST", "inactiva", "Técnico");
-            else if (o.Estado == EstadoOrdenTrabajoEnum.EnProceso) Etapa("CHECKLIST", "CHECKLIST", "pendiente", $"{hechas} de {filas}", tecnico, "Revisa cada actividad: Buen estado o Mal estado.");
+            else if (o.Estado == EstadoOrdenTrabajoEnum.EnProceso) Etapa("CHECKLIST", "CHECKLIST", "pendiente", $"{hechas} de {filas}", tecnico,
+                ultimoRechazo != null && ultimoRechazo.Fecha > (o.FechaFinalizacion ?? DateTime.MinValue) && o.FechaFinalizacion == null && historial.Any(x => x.Etapa == "CHECKLIST")
+                    ? $"El Líder rechazó la entrega: {ultimoRechazo.Detalle}"
+                    : "Revisa cada actividad: Buen estado o Mal estado (con observación, foto del antes y su salida).");
             else Etapa("CHECKLIST", "CHECKLIST", "completada", $"{filas} de {filas}", tecnico, null, o.FechaFinalizacion);
         }
 
-        // Traslado al área y firma física del Líder › liberación (técnico) › documento firmado (cierra la orden)
+        // Versión 2: traslado al área › aprobación de la entrega (Líder desde su cuenta) › Disponible › validación /
+        // aprobación final del Administrador › orden de pago (preventivo) o cierre (correctivo)
+        var refacciones = await _db.RefaccionesOrden.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id).OrderBy(x => x.Id).ToListAsync();
+        var pidioPieza = refacciones.Any(x => x.Estado != EstadoRefaccion.Cancelada);
+        var rechazada = o.FechaRechazoDefinitivo != null;
+        var v1 = o.FechaDocumentoEntrega != null; // cerrada con el documento firmado (versión anterior)
         if (o.Estado != EstadoOrdenTrabajoEnum.Completada && o.FechaTrasladoArea == null && !cerrada)
-            Etapa("TRASLADO_AREA", "TRASLADO Y FIRMA", "inactiva", "Técnico + Líder");
+            Etapa("TRASLADO_AREA", "TRASLADO", "inactiva", "Técnico");
         else if (o.FechaTrasladoArea == null && !cerrada)
-            Etapa("TRASLADO_AREA", "TRASLADO Y FIRMA", "pendiente", "Llevar al área", tecnico, "Lleva el equipo a su área de origen; el Líder firma el formato de entrega físico.");
-        else if (o.FechaAprobacionEntrega == null && !cerrada)
-            Etapa("TRASLADO_AREA", "TRASLADO Y FIRMA", "pendiente", "Por firmar", "Líder del área",
-                "El equipo está en su área: el Líder firma el formato de entrega físico (no hace nada en el sistema).", o.FechaTrasladoArea);
-        else Etapa("TRASLADO_AREA", "TRASLADO Y FIRMA", "completada", "Firmado", o.NombreLiderFirma, o.NombreLiderFirma != null ? $"Firmó {o.NombreLiderFirma}." : null, o.FechaTrasladoArea);
+            Etapa("TRASLADO_AREA", "TRASLADO", "pendiente", "Llevar al área", tecnico, "Lleva el equipo a su área de origen y confirma cuando esté ahí.");
+        else Etapa("TRASLADO_AREA", "TRASLADO", "completada", "En el área", tecnico, null, o.FechaTrasladoArea);
 
-        if (o.FechaAprobacionEntrega != null || cerrada)
-            Etapa("LIBERACION", "LIBERACIÓN", "completada", "Operativo", Nombre(o.AprobacionEntregaPorId), "Firma registrada; el equipo está operativo.", o.FechaAprobacionEntrega);
+        var quienAprobo = Nombre(o.AprobacionEntregaPorId) ?? o.NombreLiderFirma;
+        if (o.FechaAprobacionEntrega != null || (cerrada && !rechazada))
+            Etapa("APROBACION_ENTREGA", "APROBACIÓN DE ENTREGA", "completada", o.AprobadaPorAdmin ? "Administrador" : v1 ? "Firmado" : "Aprobada", quienAprobo,
+                o.AprobadaPorAdmin ? $"Aprobada por el Administrador en lugar del Líder: {o.MotivoAprobacionAdmin}"
+                : v1 ? (o.NombreLiderFirma != null ? $"Firmó {o.NombreLiderFirma} (documento físico)." : "Documento físico firmado.")
+                : $"Aprobó {quienAprobo}.", o.FechaAprobacionEntrega);
         else if (o.FechaTrasladoArea != null)
-            Etapa("LIBERACION", "LIBERACIÓN", "pendiente", "Registrar firma", tecnico, "Cuando el Líder firme, el técnico registra la firma y libera el equipo.");
-        else Etapa("LIBERACION", "LIBERACIÓN", "inactiva", "Técnico");
+            Etapa("APROBACION_ENTREGA", "APROBACIÓN DE ENTREGA", "pendiente", "Por aprobar", "Líder del área",
+                "El equipo está en su área: un Líder del área aprueba la entrega desde su cuenta (o la rechaza con motivo).", o.FechaTrasladoArea);
+        else Etapa("APROBACION_ENTREGA", "APROBACIÓN DE ENTREGA", "inactiva", "Líder del área");
 
-        var cierre = preventivo ? "COMPLETADO" : "DISPONIBLE";
-        if (cerrada) Etapa(cierre, cierre, "completada", "Cerrada", Nombre(o.DocumentoEntregaPorId), "Documento firmado cargado; orden cerrada.", o.FechaValidacion);
-        else if (o.FechaAprobacionEntrega != null) Etapa(cierre, cierre, "pendiente", "Documento", tecnico, "Falta que el taller suba el documento firmado para cerrar la orden.");
-        else Etapa(cierre, cierre, "inactiva", "Documento");
-        if (cancelada)
+        if (preventivo)
+        {
+            var validados = await _db.PreventivoResultados.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id && x.EstadoValidacion != null)
+                .Select(x => x.EstadoValidacion).ToListAsync();
+            var observados = validados.Count(x => x == ValidacionObservado);
+            if (rechazada) Etapa("VALIDACION", "VALIDACIÓN", "rechazada", "Rechazado", "Administrador", $"Rechazado definitivamente: {o.MotivoRechazoDefinitivo}", o.FechaRechazoDefinitivo);
+            else if (cerrada) Etapa("VALIDACION", "VALIDACIÓN", "completada", v1 ? "—" : "Aprobado", Nombre(o.ValidadoPorId), v1 ? "Cerrado con el documento firmado (versión anterior)." : $"{validados.Count} ítem(s) intervenido(s) aprobado(s).", o.FechaValidacion);
+            else if (o.FechaEnValidacion != null)
+                Etapa("VALIDACION", "VALIDACIÓN", observados > 0 ? "rechazada" : "pendiente", observados > 0 ? $"{observados} observado(s)" : $"{validados.Count} ítem(s)", "Administrador",
+                    observados > 0 ? $"El Administrador observó {observados} ítem(s); el taller debe responder." : "El Administrador revisa los ítems intervenidos (Mal estado) con sus fotos.", o.FechaEnValidacion);
+            else Etapa("VALIDACION", "VALIDACIÓN", "inactiva", "Administrador");
+
+            if (rechazada) Etapa("ORDEN_PAGO", "ORDEN DE PAGO", "inactiva", "Sin orden de pago", null, "Rechazado: sin orden de pago ni descuento de saldo.");
+            else if (cerrada) Etapa("ORDEN_PAGO", "ORDEN DE PAGO", "completada", "Completado", Nombre(o.ValidadoPorId), v1 ? "Orden cerrada (versión anterior)." : "Se generó la orden de pago y se descontó la cuota del saldo del área.", o.FechaValidacion);
+            else Etapa("ORDEN_PAGO", "ORDEN DE PAGO", "inactiva", "Administrador");
+        }
+        else
+        {
+            if (cerrada && (!pidioPieza || o.FechaAprobacionFinal != null || v1))
+                Etapa("DISPONIBLE", "DISPONIBLE", "completada", "Cerrada", quienAprobo, pidioPieza ? "Equipo operativo." : "Equipo operativo; orden cerrada (sin orden de pago).", o.FechaAprobacionEntrega ?? o.FechaValidacion);
+            else if (o.FechaAprobacionEntrega != null) Etapa("DISPONIBLE", "DISPONIBLE", "completada", "Operativo", quienAprobo, "Equipo operativo.", o.FechaAprobacionEntrega);
+            else Etapa("DISPONIBLE", "DISPONIBLE", "inactiva", "Operativo");
+            if (pidioPieza)
+            {
+                if (o.FechaAprobacionFinal != null) Etapa("APROBACION_FINAL", "APROBACIÓN FINAL", "completada", "Cerrada", Nombre(o.AprobacionFinalPorId), "Correctivo con pieza aprobado por el Administrador.", o.FechaAprobacionFinal);
+                else if (o.FechaEnValidacion != null) Etapa("APROBACION_FINAL", "APROBACIÓN FINAL", "pendiente", "En validación", "Administrador", "Se pidió pieza: el Administrador da la aprobación final para cerrar la orden.", o.FechaEnValidacion);
+                else Etapa("APROBACION_FINAL", "APROBACIÓN FINAL", "inactiva", "Administrador");
+            }
+        }
+        if (cancelada && !rechazada)
             foreach (var x in e.Where(x => x.Estado != "completada")) { x.Estado = "inactiva"; x.Mensaje = "Orden cancelada."; }
 
         // Datos propios del flujo
         var docs = await _db.DocumentosEntrega.AsNoTracking().Where(d => d.OrdenTrabajoId == o.Id).OrderBy(d => d.Id)
             .Select(d => new DocumentoEntregaDto { Id = d.Id, Url = d.Url, NombreArchivo = d.NombreArchivo, TipoContenido = d.TipoContenido, Tamano = d.Tamano, SubidoPor = d.SubidoPorNombre, Fecha = d.Fecha })
             .ToListAsync();
+        var fotos = await _db.EvidenciasFotograficas.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id && x.Momento != null).OrderBy(x => x.Id)
+            .Select(x => new FotoEvidenciaDto { Id = x.Id, Url = x.UrlImagen, Momento = x.Momento, DiagnosticoFallaId = x.DiagnosticoFallaId, PreventivoResultadoId = x.PreventivoResultadoId, SubidoPor = x.SubidoPorNombre, Fecha = x.FechaCaptura })
+            .ToListAsync();
+        var verMontos = await _polizas.VerMontosAsync(u);
+        var empresaInfo = o.EmpresaId == null ? null : await _db.Empresas.AsNoTracking().Where(x => x.Id == o.EmpresaId)
+            .Select(x => new { x.EncargadoTallerId, Encargado = _db.Users.Where(y => y.Id == x.EncargadoTallerId).Select(y => new { y.NombreCompleto, y.Telefono }).FirstOrDefault() })
+            .FirstOrDefaultAsync();
+        var pago = await _db.RegistrosPago.AsNoTracking().Where(x => x.OrdenTrabajoId == o.Id).Select(x => new { x.Id, x.MontoTotal }).FirstOrDefaultAsync();
         var info = new ElectricoInfoDto
         {
             EsPreventivo = preventivo, EstadoEquipo = estadoEq, SubestadoEquipo = subEq, NumeroEconomico = vehiculo.NumeroEconomico,
@@ -1061,16 +1176,34 @@ public class EquiposElectricosService
             Diagnostico = o.Diagnostico, ResultadoPruebas = o.ResultadoPruebas,
             TrabajoRealizado = o.TrabajoRealizado, TipoRevision = o.TipoRevision, CodigoFallaEncontrado = o.CodigoFallaEncontrado,
             CodigoFalla = o.CodigoFalla, CodigoFallaResuelto = o.CodigoFallaResuelto, FechaAprobacionEntrega = o.FechaAprobacionEntrega,
-            AproboEntrega = Nombre(o.AprobacionEntregaPorId), LiderFirma = o.NombreLiderFirma, FechaDocumentoEntrega = o.FechaDocumentoEntrega, Documentos = docs,
+            AproboEntrega = quienAprobo, LiderFirma = o.NombreLiderFirma, FechaDocumentoEntrega = o.FechaDocumentoEntrega, Documentos = docs,
             Activas = activas, Capacidad = capacidad, EstadoOrden = EstadoOrden(o), TipoReporte = r?.TipoReporte,
             FechaFinReparacion = o.FechaFinReparacion, FechaReclasificacion = o.FechaReclasificacion, MotivoReclasificacion = o.MotivoReclasificacion,
             Fallas = fallas.Select(f => new DiagnosticoFallaDto
             {
                 Id = f.Id, Categoria = f.Categoria, ComponenteId = f.ComponenteId, Componente = f.Componente, TipoFalla = f.TipoFalla, EsOtro = f.EsOtro,
                 Observacion = f.Observacion, Resuelta = f.Resuelta, FechaResuelta = f.FechaResuelta, ObservacionResolucion = f.ObservacionResolucion,
-                RegistradaPor = f.RegistradaPorNombre, Fecha = f.Fecha
-            }).ToList()
+                RegistradaPor = f.RegistradaPorNombre, Fecha = f.Fecha, Fotos = fotos.Where(x => x.DiagnosticoFallaId == f.Id).ToList()
+            }).ToList(),
+            AprobadaPorAdmin = o.AprobadaPorAdmin, MotivoAprobacionAdmin = o.MotivoAprobacionAdmin, FechaEnValidacion = o.FechaEnValidacion,
+            RequiereAprobacionFinal = !preventivo && pidioPieza, FechaAprobacionFinal = o.FechaAprobacionFinal, AproboFinal = Nombre(o.AprobacionFinalPorId),
+            FechaRechazoDefinitivo = o.FechaRechazoDefinitivo, MotivoRechazoDefinitivo = o.MotivoRechazoDefinitivo,
+            Encargado = empresaInfo?.Encargado?.NombreCompleto, TelefonoEncargado = empresaInfo?.Encargado?.Telefono,
+            VerMontos = verMontos, MontoOrdenPago = verMontos ? pago?.MontoTotal : null, FolioOrdenPago = pago == null ? null : OrdenPagoService.Folio(pago.Id),
+            FolioReporte = r?.Folio, Area = await _db.Areas.Where(x => x.Id == vehiculo.AreaId).Select(x => x.Nombre).FirstOrDefaultAsync(),
+            DiasEnEspera = o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones && refacciones.Count > 0
+                ? (int)(DateTime.UtcNow - refacciones.Where(x => x.Estado != EstadoRefaccion.Cancelada && x.Estado != EstadoRefaccion.EnInventario).Select(x => x.FechaSolicitud).DefaultIfEmpty(DateTime.UtcNow).Min()).TotalDays
+                : null,
+            Refacciones = await RefaccionesDtoAsync(o, refacciones, u),
+            DocumentosOrden = await DocumentosOrdenDtoAsync(o.Id, refacciones)
         };
+        if (verMontos && preventivo && o.EmpresaId != null && vehiculo.AreaId != null && !cerrada)
+        {
+            var cuota = await _polizas.CuotaVigenteAsync(o.EmpresaId.Value, vehiculo.AreaId.Value);
+            info.CuotaPreventivo = cuota?.CuotaEquipo;
+            info.AreaPoliza = cuota?.Area;
+        }
+        if (!preventivo) info.Garantia = await GarantiaAsync(o, Nombre);
         // Seguimiento 27-nov: el checklist del preventivo se muestra hasta que el técnico confirma que el equipo está en el taller
         var filasChecklist = o.FechaIngresoTaller == null
             ? new List<PreventivoResultado>()
@@ -1079,8 +1212,16 @@ public class EquiposElectricosService
             .Select(g => new CategoriaResultadoDto
             {
                 Numero = g.Key.CategoriaNumero, Nombre = g.Key.Categoria,
-                Actividades = g.Select(x => new ActividadResultadoDto { Id = x.Id, Numero = x.Numero, Descripcion = x.Descripcion, Resultado = x.Resultado, Observacion = x.Observacion }).ToList()
+                Actividades = g.Select(x => new ActividadResultadoDto
+                {
+                    Id = x.Id, Numero = x.Numero, Descripcion = x.Descripcion, Resultado = x.Resultado, Observacion = x.Observacion, Salida = x.Salida,
+                    EstadoValidacion = x.EstadoValidacion, ObservacionValidacion = x.ObservacionValidacion, RespuestaTaller = x.RespuestaTaller,
+                    FechaRespuesta = x.FechaRespuesta, Fotos = fotos.Where(f => f.PreventivoResultadoId == x.Id).ToList()
+                }).ToList()
             }).ToList();
+        info.ItemsIntervenidos = filasChecklist.Count(x => x.EstadoValidacion != null);
+        info.ItemsAprobados = filasChecklist.Count(x => x.EstadoValidacion == ValidacionAprobado);
+        info.ItemsObservados = filasChecklist.Count(x => x.EstadoValidacion == ValidacionObservado);
         dto.Electrico = info;
 
         // Trabajos del reporte (si el reporte trae actividades del checklist)
@@ -1088,11 +1229,13 @@ public class EquiposElectricosService
             .Select(i => new ItemFlujoDto { Tipo = "checklist", Id = i.Id, ChecklistItemId = i.ChecklistItemId, Nombre = i.ChecklistItem.Pregunta, Cantidad = i.Cantidad, Notas = i.Notas, ReportadoPorTaller = i.ReportadoPorTaller })
             .ToListAsync());
 
-        // Acciones: solo el técnico responsable ejecuta; el Administrador cancela (antes de la inspección) y reasigna
+        // Acciones: el técnico responsable ejecuta; el Líder del área aprueba o rechaza la entrega; el Administrador
+        // cancela (antes de la inspección), reasigna, aprueba en lugar del Líder, valida y da la aprobación final
+        var a = dto.Acciones;
+        var trabaja = u.Es("Tecnico") && o.TecnicoAsignadoId == u.Id;
+        var esEncargado = u.Es("Tecnico") && empresaInfo?.EncargadoTallerId == u.Id;
         if (!cancelada && !cerrada)
         {
-            var a = dto.Acciones;
-            var trabaja = u.Es("Tecnico") && o.TecnicoAsignadoId == u.Id;
             if (o.FechaAceptacion == null && u.Es("Tecnico"))
             {
                 var empresaUsuario = await _db.Users.Where(x => x.Id == u.Id).Select(x => x.EmpresaId).FirstOrDefaultAsync();
@@ -1103,7 +1246,7 @@ public class EquiposElectricosService
                 }
             }
             if (!preventivo && o.FechaInspeccionPrevia == null && u.EsAdmin) a.Add("cancelarElectrico");
-            if (u.EsAdmin && o.FechaAceptacion != null && o.TecnicoAsignadoId != null)
+            if (u.EsAdmin && o.FechaAceptacion != null && o.TecnicoAsignadoId != null && o.FechaAprobacionEntrega == null)
             {
                 a.Add("reasignarElectrico");
                 info.Tecnicos = await _db.Users
@@ -1113,18 +1256,25 @@ public class EquiposElectricosService
             if (trabaja && o.FechaAceptacion != null && o.FechaIngresoTaller == null) a.Add("confirmarIngresoTaller");
             if (trabaja && !preventivo && o.FechaIngresoTaller != null && o.FechaInspeccionPrevia == null) a.Add("inspeccionPrevia");
             if (trabaja && EnReparacion(o)) { a.Add("fallasReparacion"); a.Add("terminarReparacion"); }
+            if (trabaja && !preventivo && o.FechaInspeccionPrevia != null && o.FechaFinReparacion == null
+                && (o.Estado == EstadoOrdenTrabajoEnum.EnProceso || o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones)) a.Add("solicitarRefaccion");
             if (trabaja && !preventivo && o.FechaFinReparacion != null && o.Estado != EstadoOrdenTrabajoEnum.Completada) a.Add("registrarPruebas");
             if (trabaja && preventivo && o.FechaIngresoTaller != null && o.Estado == EstadoOrdenTrabajoEnum.EnProceso) { a.Add("checklistPreventivo"); a.Add("reclasificarCorrectivo"); }
+            if (trabaja && o.FechaIngresoTaller != null && o.FechaAprobacionEntrega == null) a.Add("subirEvidencia");
             if (trabaja && o.Estado == EstadoOrdenTrabajoEnum.Completada && o.FechaTrasladoArea == null) a.Add("confirmarTrasladoArea");
-            if (trabaja && o.FechaTrasladoArea != null && o.FechaAprobacionEntrega == null)
+            if (o.FechaTrasladoArea != null && o.FechaAprobacionEntrega == null)
             {
-                a.Add("liberarEquipo");
-                info.LideresArea = await LideresAreaAsync(vehiculo.AreaId);
+                if (await PuedeAprobarComoLiderAsync(u, vehiculo.AreaId)) { a.Add("aprobarEntrega"); a.Add("rechazarEntrega"); }
+                else if (u.EsAdmin) a.Add("aprobarEntregaAdmin");
             }
-            if (trabaja && o.FechaAprobacionEntrega != null && o.FechaDocumentoEntrega == null) a.Add("subirDocumentoEntrega");
+            if (u.EsAdmin && preventivo && o.FechaEnValidacion != null) { a.Add("validarPreventivo"); a.Add("rechazoDefinitivo"); }
+            if ((trabaja || esEncargado) && preventivo && o.FechaEnValidacion != null && info.ItemsObservados > 0) a.Add("responderObservacion");
+            if (u.EsAdmin && !preventivo && o.FechaEnValidacion != null && pidioPieza) a.Add("aprobacionFinal");
+            if (u.EsAdmin && info.Garantia is { Posible: true, Marcada: false }) a.Add("marcarGarantia");
             if (o.FechaTrasladoArea != null && (u.EsAdmin || u.Es("Lider", "Tecnico"))) a.Add("imprimirFormatoEntrega");
         }
-        if (cerrada && (u.EsAdmin || u.Es("Lider", "Tecnico"))) dto.Acciones.Add("imprimirFormatoEntrega");
+        if (cerrada && (u.EsAdmin || u.Es("Lider", "Tecnico")) && (o.FechaTrasladoArea != null || v1)) a.Add("imprimirFormatoEntrega");
+        if (cerrada && u.EsAdmin && info.Garantia is { Posible: true, Marcada: false }) a.Add("marcarGarantia");
         return dto;
     }
 
@@ -1319,8 +1469,10 @@ public class EquiposElectricosService
         var dto = new IndicadoresElectricosDto { TotalEquipos = vehiculos.Count };
         foreach (var v in vehiculos)
         {
-            var abierta = abiertas.FirstOrDefault(o => o.VehiculoId == v.Id);
-            var (estadoPrev, dias) = EstadoPreventivo(v, tipos[(int)v.Tipo].HorasPreventivo, abierta?.TipoMantenimiento == "Preventivo", hoy);
+            // Versión 2: manda la orden que tiene al equipo fuera de servicio (sin entrega aprobada)
+            var abierta = abiertas.FirstOrDefault(o => o.VehiculoId == v.Id && o.FechaAprobacionEntrega == null) ?? abiertas.FirstOrDefault(o => o.VehiculoId == v.Id);
+            var preventivoAbierto = abiertas.Any(o => o.VehiculoId == v.Id && o.TipoMantenimiento == "Preventivo");
+            var (estadoPrev, dias) = EstadoPreventivo(v, tipos[(int)v.Tipo].HorasPreventivo, preventivoAbierto, hoy);
             var (estadoEq, _) = EstadoEquipo(abierta);
             if (estadoEq == "Operativo") dto.Operativos++;
             else
@@ -1378,7 +1530,7 @@ public class EquiposElectricosService
 
     // ===================== Recordatorios (proceso en segundo plano) =====================
 
-    /// <summary>Recordatorios de preventivo (7, 3 y 1 día; vencidos cada 3 días), entregas sin firma (cada 2 h) y liberados sin documento</summary>
+    /// <summary>Recordatorios de preventivo (7, 3 y 1 día; vencidos cada 3 días), entregas sin aprobar (cada 2 h), observaciones, facturas, refacciones y pólizas</summary>
     public async Task<int> EjecutarAvisosAsync()
     {
         var enviados = 0;
@@ -1386,7 +1538,9 @@ public class EquiposElectricosService
         var hoy = HoraLocal.Ahora.Date;
         var tipos = await TiposElectricosAsync();
         var vehiculos = await _db.Vehiculos.Where(v => v.Activo && tipos.Contains((int)v.Tipo) && v.ProximoMantenimiento != null).ToListAsync();
-        var conOrden = await _db.OrdenesTrabajo.Where(o => !Cerradas.Contains(o.Estado)).Select(o => o.VehiculoId).Distinct().ToListAsync();
+        // Sin recordatorio: equipo fuera de servicio (orden sin entrega aprobada) o con un preventivo abierto (aunque esté en validación)
+        var conOrden = await _db.OrdenesTrabajo.Where(o => !Cerradas.Contains(o.Estado) && (o.FechaAprobacionEntrega == null || o.TipoMantenimiento == "Preventivo"))
+            .Select(o => o.VehiculoId).Distinct().ToListAsync();
         foreach (var v in vehiculos.Where(v => !conOrden.Contains(v.Id)))
         {
             var dias = (v.ProximoMantenimiento!.Value.Date - hoy).Days;
@@ -1401,33 +1555,20 @@ public class EquiposElectricosService
             enviados++;
         }
 
-        var horasDoc = int.TryParse(await _db.ConfiguracionSistema.Where(c => c.Clave == ClaveHorasAvisoDocumento).Select(c => c.Valor).FirstOrDefaultAsync(), out var hd) && hd > 0 ? hd : 24;
-        var pendientes = await _db.OrdenesTrabajo
-            .Where(o => o.Flujo == Electrico && !Cerradas.Contains(o.Estado) && o.FechaTrasladoArea != null && o.FechaDocumentoEntrega == null)
+        // Versión 2: equipo en el área sin aprobar la entrega, cada 2 horas al Líder y al Administrador
+        var porAprobar = await _db.OrdenesTrabajo
+            .Where(o => o.Flujo == Electrico && !Cerradas.Contains(o.Estado) && o.FechaTrasladoArea != null && o.FechaAprobacionEntrega == null)
             .ToListAsync();
-        foreach (var o in pendientes)
+        foreach (var o in porAprobar)
         {
-            if (o.FechaAprobacionEntrega == null)
-            {
-                // Equipo en el área sin firma registrada: cada 2 horas al Líder y al Administrador
-                var desde = o.UltimoAvisoEntrega ?? o.FechaTrasladoArea!.Value;
-                if (desde > ahora.AddHours(-2)) continue;
-                o.UltimoAvisoEntrega = ahora;
-                await _db.SaveChangesAsync();
-                await _avisos.EntregaSinFirmaAsync(o.Id);
-                enviados++;
-            }
-            else
-            {
-                // Liberado sin documento: al técnico y al Administrador a las 24 horas (y cada 24 h después)
-                var desde = o.UltimoAvisoEntrega ?? o.FechaAprobacionEntrega.Value;
-                if (desde > ahora.AddHours(-horasDoc)) continue;
-                o.UltimoAvisoEntrega = ahora;
-                await _db.SaveChangesAsync();
-                await _avisos.DocumentoPendienteAsync(o.Id, horasDoc);
-                enviados++;
-            }
+            var desde = o.UltimoAvisoEntrega ?? o.FechaTrasladoArea!.Value;
+            if (desde > ahora.AddHours(-2)) continue;
+            o.UltimoAvisoEntrega = ahora;
+            await _db.SaveChangesAsync();
+            await _avisos.EntregaSinFirmaAsync(o.Id);
+            enviados++;
         }
+        enviados += await AvisosV2Async();
         return enviados;
     }
 }

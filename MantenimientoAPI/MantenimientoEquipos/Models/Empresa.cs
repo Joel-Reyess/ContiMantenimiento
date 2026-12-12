@@ -36,6 +36,12 @@ public class Empresa
     [MaxLength(100)]
     public string? Email { get; set; }
 
+    /// <summary>
+    /// Encargado del taller (EQE-23): técnico de la empresa marcado como encargado. Es el contacto de la tarjeta de la
+    /// orden, recibe copia de lo que recibe el técnico y, con el Administrador, es el único que ve montos.
+    /// </summary>
+    public int? EncargadoTallerId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
 

@@ -45,12 +45,22 @@ public class OrdenTrabajoService
         List<TipoVehiculoEnum>? tiposPermitidos = null,
         string? busqueda = null,
         PrioridadEnum? prioridad = null,
-        string? flujo = null)
+        string? flujo = null,
+        string? tipoMantenimiento = null,
+        bool conRefaccion = false)
     {
         var query = _db.OrdenesTrabajo
             .Include(o => o.Vehiculo)
             .Include(o => o.TecnicoAsignado)
             .AsQueryable();
+
+        // Equipos eléctricos (versión 2, 04-dic): filtros por tipo (Preventivo / Correctivo) y «OT con solicitud de refacción»
+        if (string.Equals(tipoMantenimiento, "Preventivo", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(o => o.TipoMantenimiento == "Preventivo");
+        else if (string.Equals(tipoMantenimiento, "Correctivo", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(o => o.TipoMantenimiento != "Preventivo");
+        if (conRefaccion)
+            query = query.Where(o => _db.RefaccionesOrden.Any(r => r.OrdenTrabajoId == o.Id && r.Estado != EstadoRefaccion.Cancelada));
 
         // Búsqueda y prioridad de la pantalla de Órdenes (antes se enviaban pero no se aplicaban)
         if (!string.IsNullOrWhiteSpace(busqueda))
@@ -126,8 +136,22 @@ public class OrdenTrabajoService
                 FechaFinalizacion = o.FechaFinalizacion,
                 EstadoAprobacionLider = o.EstadoAprobacionLider,
                 EstadoAprobacionSupervisor = o.EstadoAprobacionSupervisor,
-                PorEntregarEnZona = o.Estado == EstadoOrdenTrabajoEnum.Completada && o.FechaTrasladoRetorno == null
+                PorEntregarEnZona = o.Estado == EstadoOrdenTrabajoEnum.Completada && o.FechaTrasladoRetorno == null,
+                ConRefaccion = _db.RefaccionesOrden.Any(r => r.OrdenTrabajoId == o.Id && r.Estado != EstadoRefaccion.Cancelada)
             }).ToListAsync();
+    }
+
+    /// <summary>Equipos eléctricos: estado de la orden con los nombres del documento (En espera de refacción, Por aprobar entrega, En validación…)</summary>
+    public async Task AgregarEstadoElectricoAsync(List<OrdenTrabajoListDto> lista)
+    {
+        var ids = lista.Where(x => x.Flujo == EquiposElectricosService.Electrico).Select(x => x.Id).ToList();
+        if (ids.Count == 0) return;
+        var ordenes = new Dictionary<int, OrdenTrabajo>();
+        foreach (var lote in ids.Chunk(500))
+            foreach (var o in await _db.OrdenesTrabajo.AsNoTracking().Where(o => lote.Contains(o.Id)).ToListAsync())
+                ordenes[o.Id] = o;
+        foreach (var x in lista)
+            if (ordenes.TryGetValue(x.Id, out var o)) x.EstadoFlujo = EquiposElectricosService.EstadoOrden(o);
     }
 
     public async Task<OrdenTrabajoDto?> GetByIdAsync(int id)

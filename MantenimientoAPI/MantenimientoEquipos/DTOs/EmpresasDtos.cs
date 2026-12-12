@@ -22,6 +22,9 @@ public class EmpresaDto
     public int OrdenesPago { get; set; }
     /// <summary>Actividades con tarifa propia (las demás usan el costo base)</summary>
     public int Tarifas { get; set; }
+    /// <summary>Encargado del taller (versión 2, EQE-23): técnico de la empresa</summary>
+    public int? EncargadoTallerId { get; set; }
+    public string? EncargadoTaller { get; set; }
 }
 
 public class EmpresaRequest
@@ -47,6 +50,9 @@ public class EmpresaRequest
 
     [MaxLength(100, ErrorMessage = "El correo no puede pasar de 100 caracteres.")]
     public string? Email { get; set; }
+
+    /// <summary>Encargado del taller: Id de un técnico activo de la empresa; 0 = quitarlo; null = no cambia</summary>
+    public int? EncargadoTallerId { get; set; }
 }
 
 // ===== Tarifario por empresa (PDF 06-nov, CFG-08) =====

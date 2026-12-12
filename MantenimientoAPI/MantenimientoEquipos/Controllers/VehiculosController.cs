@@ -39,7 +39,8 @@ public class VehiculosController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
         [FromQuery] int? excluirTipo = null,
-        [FromQuery] string? prefijo = null)
+        [FromQuery] string? prefijo = null,
+        [FromQuery] string? flujo = null)
     {
         // int y no TipoVehiculoEnum: el enlace de modelo rechaza valores fuera del enum ("The value '21' is invalid")
         // y los tipos creados en Tipos de vehículo tienen Id mayor a 15 (PRE-03)
@@ -58,7 +59,14 @@ public class VehiculosController : ControllerBase
         // Equipos eléctricos: el Líder con área ve los de su área aunque no tenga el tipo asignado, y solo esos
         tiposPermitidos = await _electricos.TiposVisiblesLiderAsync(User.UsuarioFlujo(), tiposPermitidos);
         var areaLider = await _electricos.AreaLiderAsync(User.UsuarioFlujo());
-        var vehiculos = await _vehiculoService.GetAllAsync((TipoVehiculoEnum?)tipo, estado, areaId, ubicacion, tiposPermitidos, busqueda, page, pageSize, (TipoVehiculoEnum?)excluirTipo, prefijo, areaLider);
+        // Versión 2 (EQE-22): Flota de Contenedores (flujo=Contenedor) y Vehículos Eléctricos (flujo=Electrico) separados
+        var f = (flujo ?? "").Trim().ToLowerInvariant() switch
+        {
+            "electrico" or "eléctrico" => EquiposElectricosService.Electrico,
+            "contenedor" or "contenedores" => EquiposElectricosService.Contenedor,
+            _ => null
+        };
+        var vehiculos = await _vehiculoService.GetAllAsync((TipoVehiculoEnum?)tipo, estado, areaId, ubicacion, tiposPermitidos, busqueda, page, pageSize, (TipoVehiculoEnum?)excluirTipo, prefijo, areaLider, f);
         return Ok(ApiResponse<PaginatedResponse<VehiculoListDto>>.Ok(vehiculos));
     }
 

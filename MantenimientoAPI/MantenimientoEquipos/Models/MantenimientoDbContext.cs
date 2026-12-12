@@ -102,6 +102,13 @@ public partial class MantenimientoDbContext : DbContext
     public virtual DbSet<CatalogoFalla> CatalogoFallas { get; set; }
     public virtual DbSet<DiagnosticoFalla> DiagnosticoFallas { get; set; }
     public virtual DbSet<RegistroPagoActividad> RegistroPagoActividades { get; set; }
+    // Flujo eléctrico versión 2 (04-dic)
+    public virtual DbSet<RefaccionOrden> RefaccionesOrden { get; set; }
+    public virtual DbSet<DocumentoOrden> DocumentosOrden { get; set; }
+    public virtual DbSet<Poliza> Polizas { get; set; }
+    public virtual DbSet<PolizaArea> PolizaAreas { get; set; }
+    public virtual DbSet<MovimientoPoliza> MovimientosPoliza { get; set; }
+    public virtual DbSet<SolicitudPreventivo> SolicitudesPreventivo { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -772,6 +779,8 @@ public partial class MantenimientoDbContext : DbContext
         {
             entity.HasIndex(p => p.EmpresaId);
             entity.HasOne(p => p.Empresa).WithMany().HasForeignKey(p => p.EmpresaId).OnDelete(DeleteBehavior.Restrict);
+            // Equipos eléctricos (versión 2): área cuya póliza pagó la cuota (sin FK en la base: solo para mostrar el nombre)
+            entity.HasOne(p => p.Area).WithMany().HasForeignKey(p => p.AreaId).OnDelete(DeleteBehavior.Restrict);
             entity.HasMany(p => p.Actividades).WithOne(a => a.RegistroPago).HasForeignKey(a => a.RegistroPagoId).OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -783,6 +792,46 @@ public partial class MantenimientoDbContext : DbContext
             entity.Property(e => e.Cantidad).HasColumnType("decimal(12,2)");
             entity.Property(e => e.CostoUnitario).HasColumnType("decimal(12,2)");
             entity.Property(e => e.Subtotal).HasColumnType("decimal(12,2)");
+        });
+
+        // ===== Flujo eléctrico versión 2 (04-dic, EQE-24 a EQE-32) =====
+        modelBuilder.Entity<RefaccionOrden>(entity =>
+        {
+            entity.ToTable("RefaccionesOrden");
+            entity.HasIndex(e => e.OrdenTrabajoId);
+            entity.Property(e => e.Cantidad).HasColumnType("decimal(12,2)");
+            entity.Property(e => e.CantidadRecibida).HasColumnType("decimal(12,2)");
+        });
+        modelBuilder.Entity<DocumentoOrden>(entity =>
+        {
+            entity.ToTable("DocumentosOrden");
+            entity.HasIndex(e => e.OrdenTrabajoId);
+        });
+        modelBuilder.Entity<Poliza>(entity =>
+        {
+            entity.ToTable("Polizas");
+            entity.HasIndex(e => new { e.EmpresaId, e.Tipo, e.FechaInicio });
+            entity.HasMany(e => e.Areas).WithOne(a => a.Poliza).HasForeignKey(a => a.PolizaId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<PolizaArea>(entity =>
+        {
+            entity.ToTable("PolizaAreas");
+            entity.HasIndex(e => new { e.PolizaId, e.AreaId }).IsUnique();
+            entity.Property(e => e.MontoAnual).HasColumnType("decimal(18,4)");
+        });
+        modelBuilder.Entity<MovimientoPoliza>(entity =>
+        {
+            entity.ToTable("MovimientosPoliza");
+            entity.HasIndex(e => new { e.PolizaAreaId, e.Fecha });
+            entity.HasIndex(e => e.RegistroPagoId);
+            entity.Property(e => e.Monto).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.SaldoResultante).HasColumnType("decimal(18,4)");
+        });
+        modelBuilder.Entity<SolicitudPreventivo>(entity =>
+        {
+            entity.ToTable("SolicitudesPreventivo");
+            entity.HasIndex(e => new { e.VehiculoId, e.Estado });
+            entity.HasOne(e => e.Vehiculo).WithMany().HasForeignKey(e => e.VehiculoId).OnDelete(DeleteBehavior.Cascade);
         });
 
         OnModelCreatingPartial(modelBuilder);

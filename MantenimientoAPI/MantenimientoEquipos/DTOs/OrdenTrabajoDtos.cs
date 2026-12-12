@@ -143,6 +143,10 @@ public class OrdenTrabajoListDto
     public EstadoAprobacionEnum EstadoAprobacionSupervisor { get; set; }
     /// <summary>Terminada pero aún sin entregar en la zona de reparados (le toca al técnico)</summary>
     public bool PorEntregarEnZona { get; set; }
+    /// <summary>Equipos eléctricos (versión 2): la orden tiene una solicitud de refacción</summary>
+    public bool ConRefaccion { get; set; }
+    /// <summary>Equipos eléctricos: estado con los nombres del documento (En espera de refacción, Por aprobar entrega, En validación…)</summary>
+    public string? EstadoFlujo { get; set; }
 }
 
 public class AsignarTecnicoRequest

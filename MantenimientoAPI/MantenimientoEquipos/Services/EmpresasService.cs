@@ -45,7 +45,9 @@ public class EmpresasService
                 CreatedAt = e.CreatedAt,
                 Tecnicos = e.Tecnicos.Count(),
                 OrdenesPago = _db.RegistrosPago.Count(p => p.EmpresaId == e.Id),
-                Tarifas = e.Tarifas.Count()
+                Tarifas = e.Tarifas.Count(),
+                EncargadoTallerId = e.EncargadoTallerId,
+                EncargadoTaller = _db.Users.Where(u => u.Id == e.EncargadoTallerId).Select(u => u.NombreCompleto).FirstOrDefault()
             })
             .ToListAsync();
     }
@@ -88,6 +90,15 @@ public class EmpresasService
         empresa.Telefono = datos.Telefono;
         empresa.Email = datos.Email;
         empresa.UpdatedAt = DateTime.UtcNow;
+        // Versión 2 (EQE-23): Encargado del taller, un técnico activo de la empresa
+        if (request.EncargadoTallerId == 0) empresa.EncargadoTallerId = null;
+        else if (request.EncargadoTallerId.HasValue)
+        {
+            var valido = await _db.Users.AnyAsync(u => u.Id == request.EncargadoTallerId && u.EmpresaId == id
+                && u.Status == UserStatusEnum.Activo && u.Roles.Any(r => r.Nombre == "Tecnico"));
+            if (!valido) throw new ArgumentException("El Encargado del taller debe ser un técnico activo de la empresa.");
+            empresa.EncargadoTallerId = request.EncargadoTallerId;
+        }
         await _db.SaveChangesAsync();
         if (request.ProveedorElectrico == true) await MarcarProveedorElectricoAsync(empresa.Id);
         else if (request.ProveedorElectrico == false && empresa.ProveedorElectrico)

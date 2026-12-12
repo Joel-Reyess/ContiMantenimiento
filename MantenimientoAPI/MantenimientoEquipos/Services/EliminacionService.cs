@@ -17,9 +17,12 @@ public class EliminacionService
     private readonly PresupuestoService _presupuesto;
     private readonly ElectricoAvisos _avisosElectricos;
 
-    public EliminacionService(MantenimientoDbContext db, PresupuestoService presupuesto, ElectricoAvisos avisosElectricos)
+    private readonly PolizasService _polizas;
+
+    public EliminacionService(MantenimientoDbContext db, PresupuestoService presupuesto, ElectricoAvisos avisosElectricos, PolizasService polizas)
     {
         _db = db;
+        _polizas = polizas;
         _presupuesto = presupuesto;
         _avisosElectricos = avisosElectricos;
     }
@@ -81,6 +84,8 @@ public class EliminacionService
         var pagosDeOrdenes = await _db.RegistrosPago.Where(p => ids.Contains(p.OrdenTrabajoId)).Select(p => p.Id).ToListAsync();
         ReversionesPendientes.AddRange(await _presupuesto.SincronizarPagosAsync(pagosDeOrdenes, eliminadas: true, ordenEliminada: true,
             contexto ?? new ContextoPresupuesto(null, null, "Orden de trabajo eliminada")));
+        // Equipos eléctricos (versión 2): la cuota del preventivo regresa al saldo del área de la póliza
+        await _polizas.SincronizarPagosAsync(pagosDeOrdenes, eliminadas: true, contexto ?? new ContextoPresupuesto(null, null, "Orden de trabajo eliminada"));
 
         var reportesAfectados = await _db.OrdenesTrabajo
             .Where(o => ids.Contains(o.Id) && o.ReporteFallaId.HasValue && !EstadosOrdenTerminada.Contains(o.Estado))
@@ -292,6 +297,8 @@ public class EliminacionService
         // Reporte 6 (PRS-03): su importe regresa al presupuesto de la empresa
         ReversionesPendientes.AddRange(await _presupuesto.SincronizarPagosAsync(new[] { id }, eliminadas: true, ordenEliminada: false,
             new ContextoPresupuesto(usuarioId, nombreUsuario, $"Se eliminó la orden de pago {OrdenPagoService.Folio(id)} de {pago.Orden}")));
+        await _polizas.SincronizarPagosAsync(new[] { id }, eliminadas: true,
+            new ContextoPresupuesto(usuarioId, nombreUsuario, $"Se eliminó la orden de pago {OrdenPagoService.Folio(id)} de {pago.Orden}"));
         await _db.RegistrosPago.Where(p => p.Id == id).ExecuteDeleteAsync();
         Registrar(usuarioId, nombreUsuario, "RegistroPago", id,
             $"Pago de {pago.Tecnico} por {Moneda(pago.MontoTotal)} de la orden {pago.Orden} (estaba {pago.Estado})");

@@ -50,4 +50,14 @@ public class EvidenciaFotografica
     public DateTime FechaCaptura { get; set; } = DateTime.UtcNow;
     public int? SubidoPorId { get; set; }
     public virtual User? SubidoPor { get; set; }
+
+    // Flujo eléctrico versión 2 (EQE-26): foto del antes / después de una falla del diagnóstico o de una actividad
+    // del checklist preventivo. No se modifican ni se borran.
+    public int? DiagnosticoFallaId { get; set; }
+    public int? PreventivoResultadoId { get; set; }
+    /// <summary>"Antes" o "Despues"</summary>
+    [MaxLength(10)]
+    public string? Momento { get; set; }
+    [MaxLength(150)]
+    public string? SubidoPorNombre { get; set; }
 }

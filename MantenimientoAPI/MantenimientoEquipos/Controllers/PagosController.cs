@@ -20,11 +20,13 @@ public class PagosController : ControllerBase
     private readonly OrdenPagoService _ordenesPago;
     private readonly FlujoAvisos _avisos;
     private readonly PresupuestoService _presupuesto;
+    private readonly PolizasService _polizas;
 
     public PagosController(MantenimientoDbContext db, EliminacionService eliminacion, OrdenPagoService ordenesPago, FlujoAvisos avisos,
-        PresupuestoService presupuesto)
+        PresupuestoService presupuesto, PolizasService polizas)
     {
         _presupuesto = presupuesto;
+        _polizas = polizas;
         _db = db;
         _eliminacion = eliminacion;
         _ordenesPago = ordenesPago;
@@ -36,7 +38,8 @@ public class PagosController : ControllerBase
         .Include(p => p.OrdenTrabajo).ThenInclude(o => o.Vehiculo)
         .Include(p => p.OrdenTrabajo).ThenInclude(o => o.ReporteFalla)
         .Include(p => p.Tecnico)
-        .Include(p => p.Empresa);
+        .Include(p => p.Empresa)
+        .Include(p => p.Area);
 
     private object MapDto(RegistroPago p) => new
     {
@@ -62,7 +65,12 @@ public class PagosController : ControllerBase
         p.NumeroFactura,
         p.Notas,
         // Para saber en la pantalla si el pago ya está en una orden de compra (no se puede eliminar suelto)
-        p.OrdenCompraId
+        p.OrdenCompraId,
+        // Equipos eléctricos (versión 2): la orden de pago es la cuota de la póliza preventiva del área
+        Flujo = p.Flujo ?? (p.OrdenTrabajo?.Flujo == EquiposElectricosService.Electrico ? EquiposElectricosService.Electrico : EquiposElectricosService.Contenedor),
+        p.AreaId,
+        AreaNombre = p.Area?.Nombre,
+        TipoMantenimiento = p.OrdenTrabajo?.TipoMantenimiento
     };
 
     /// <summary>Elimina un pago (si está en una orden de compra, primero hay que eliminar la OC). Solo administradores; queda en la bitácora.</summary>
@@ -95,9 +103,26 @@ public class PagosController : ControllerBase
         [FromQuery] DateTime? fechaHasta = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
-        [FromQuery] int? empresaId = null)
+        [FromQuery] int? empresaId = null,
+        [FromQuery] string? flujo = null,
+        [FromQuery] int? areaId = null,
+        [FromQuery] string? mes = null)
     {
         var query = ConDetalle().AsQueryable();
+
+        // Filtro por flujo (Contenedor / Electrico) con subfiltros de área y mes (yyyy-MM)
+        if (string.Equals(flujo, EquiposElectricosService.Electrico, StringComparison.OrdinalIgnoreCase))
+            query = query.Where(p => p.Flujo == EquiposElectricosService.Electrico || (p.Flujo == null && p.OrdenTrabajo.Flujo == EquiposElectricosService.Electrico));
+        else if (string.Equals(flujo, EquiposElectricosService.Contenedor, StringComparison.OrdinalIgnoreCase))
+            query = query.Where(p => p.Flujo == EquiposElectricosService.Contenedor || (p.Flujo == null && (p.OrdenTrabajo.Flujo == null || p.OrdenTrabajo.Flujo != EquiposElectricosService.Electrico)));
+        if (areaId.HasValue) query = query.Where(p => p.AreaId == areaId || (p.AreaId == null && p.OrdenTrabajo.Vehiculo.AreaId == areaId));
+        if (!string.IsNullOrWhiteSpace(mes) && DateTime.TryParseExact(mes.Trim() + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var inicioMes))
+        {
+            var desdeUtc = HoraLocal.AUtc(inicioMes);
+            var hastaUtc = HoraLocal.AUtc(inicioMes.AddMonths(1));
+            query = query.Where(p => p.FechaRegistro >= desdeUtc && p.FechaRegistro < hastaUtc);
+        }
 
         if (tecnicoId.HasValue) query = query.Where(p => p.TecnicoId == tecnicoId.Value);
         // 0 = órdenes de pago de técnicos sin empresa (tarifa base)
@@ -241,6 +266,9 @@ public class PagosController : ControllerBase
     // Las inspecciones rápidas (INS) nacen validadas y no son reparaciones: no llevan orden de pago
     private IQueryable<OrdenTrabajo> OrdenesSinPago() => _db.OrdenesTrabajo
         .Where(o => (o.Estado == EstadoOrdenTrabajoEnum.Validada || o.Estado == EstadoOrdenTrabajoEnum.Entregado)
+                    // Equipos eléctricos (versión 2): los correctivos no generan orden de pago y la del preventivo nace
+                    // cuando el Administrador lo aprueba (con la cuota del área)
+                    && (o.Flujo == null || o.Flujo != EquiposElectricosService.Electrico)
                     && o.TecnicoAsignadoId != null
                     && o.TipoMantenimiento != "Inspección" && o.TipoMantenimiento != "Inspeccion"
                     && !_db.RegistrosPago.Any(p => p.OrdenTrabajoId == o.Id)
@@ -351,6 +379,8 @@ public class PagosController : ControllerBase
     {
         var reversiones = await _presupuesto.SincronizarPagosAsync(new[] { pagoId }, eliminadas: false, ordenEliminada: false,
             new ContextoPresupuesto(User.UsuarioId(), User.NombreUsuario(), motivo));
+        // Equipos eléctricos: la cuota regresa al saldo del área de la póliza (o se vuelve a descontar)
+        await _polizas.SincronizarPagosAsync(new[] { pagoId }, eliminadas: false, new ContextoPresupuesto(User.UsuarioId(), User.NombreUsuario(), motivo));
         await _presupuesto.AvisarReversionesAsync(reversiones, User.UsuarioId());
         return reversiones.Sum(r => r.Monto);
     }

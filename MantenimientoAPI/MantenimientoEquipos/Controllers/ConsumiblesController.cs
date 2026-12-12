@@ -34,9 +34,16 @@ public class ConsumiblesController : ControllerBase
 
     private int? GetUserId() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
+    private static string? NormalizarDestino(string? destino) => (destino ?? "").Trim().ToLowerInvariant() switch
+    {
+        "electrico" or "eléctrico" => EquiposElectricosService.Electrico,
+        "contenedor" or "contenedores" => EquiposElectricosService.Contenedor,
+        _ => null
+    };
+
     [HttpGet]
     [Authorize(Roles = "SuperUsuario,Administrador,Supervisor,Tecnico")] // El Técnico consulta el inventario
-    public async Task<IActionResult> GetAll([FromQuery] bool? activo = null, [FromQuery] bool? bajoStock = null, [FromQuery] string? q = null)
+    public async Task<IActionResult> GetAll([FromQuery] bool? activo = null, [FromQuery] bool? bajoStock = null, [FromQuery] string? q = null, [FromQuery] string? destino = null)
     {
         var query = _db.Consumibles.AsQueryable();
 
@@ -45,6 +52,10 @@ public class ConsumiblesController : ControllerBase
 
         if (bajoStock == true)
             query = query.Where(c => c.StockActual <= c.StockMinimo);
+
+        // Versión 2 (EQE-25): destino del inventario (Contenedor / Electrico / General)
+        if (!string.IsNullOrWhiteSpace(destino))
+            query = destino.Equals("General", StringComparison.OrdinalIgnoreCase) ? query.Where(c => c.Destino == null) : query.Where(c => c.Destino == destino);
 
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -66,7 +77,10 @@ public class ConsumiblesController : ControllerBase
                 StockMaximo = c.StockMaximo,
                 CostoUnitario = c.CostoUnitario,
                 AlertaActiva = c.AlertaActiva,
-                Activo = c.Activo
+                Activo = c.Activo,
+                PropietarioEmpresaId = c.PropietarioEmpresaId,
+                Propietario = c.PropietarioEmpresaId == null ? "Continental" : _db.Empresas.Where(e => e.Id == c.PropietarioEmpresaId).Select(e => e.Nombre).FirstOrDefault(),
+                Destino = c.Destino
             })
             .ToListAsync();
 
@@ -92,7 +106,10 @@ public class ConsumiblesController : ControllerBase
                 StockMaximo = c.StockMaximo,
                 CostoUnitario = c.CostoUnitario,
                 AlertaActiva = c.AlertaActiva,
-                Activo = c.Activo
+                Activo = c.Activo,
+                PropietarioEmpresaId = c.PropietarioEmpresaId,
+                Propietario = c.PropietarioEmpresaId == null ? "Continental" : _db.Empresas.Where(e => e.Id == c.PropietarioEmpresaId).Select(e => e.Nombre).FirstOrDefault(),
+                Destino = c.Destino
             })
             .ToListAsync();
 
@@ -119,7 +136,9 @@ public class ConsumiblesController : ControllerBase
             StockMaximo = request.StockMaximo,
             CostoUnitario = request.CostoUnitario ?? 0,
             Activo = request.Activo,
-            AlertaActiva = request.StockActual <= request.StockMinimo
+            AlertaActiva = request.StockActual <= request.StockMinimo,
+            PropietarioEmpresaId = request.PropietarioEmpresaId is > 0 ? request.PropietarioEmpresaId : null,
+            Destino = NormalizarDestino(request.Destino)
         };
 
         _db.Consumibles.Add(entity);
@@ -143,6 +162,8 @@ public class ConsumiblesController : ControllerBase
         if (request.StockMaximo.HasValue) entity.StockMaximo = request.StockMaximo;
         if (request.CostoUnitario.HasValue) entity.CostoUnitario = request.CostoUnitario.Value;
         if (request.Activo.HasValue) entity.Activo = request.Activo.Value;
+        if (request.PropietarioEmpresaId.HasValue) entity.PropietarioEmpresaId = request.PropietarioEmpresaId > 0 ? request.PropietarioEmpresaId : null;
+        if (request.Destino != null) entity.Destino = NormalizarDestino(request.Destino);
 
         entity.AlertaActiva = entity.StockActual <= entity.StockMinimo;
         entity.UpdatedAt = DateTime.UtcNow;
@@ -260,7 +281,10 @@ public class ConsumiblesController : ControllerBase
                 StockMinimo = c.StockMinimo,
                 StockMaximo = c.StockMaximo,
                 AlertaActiva = c.AlertaActiva,
-                Activo = c.Activo
+                Activo = c.Activo,
+                PropietarioEmpresaId = c.PropietarioEmpresaId,
+                Propietario = c.PropietarioEmpresaId == null ? "Continental" : _db.Empresas.Where(e => e.Id == c.PropietarioEmpresaId).Select(e => e.Nombre).FirstOrDefault(),
+                Destino = c.Destino
             })
             .ToListAsync();
 

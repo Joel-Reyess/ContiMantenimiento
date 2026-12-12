@@ -20,6 +20,8 @@ public class FiltroVehiculos
     public bool SoloActivos { get; set; } = true;
     /// <summary>Líder con área (equipos eléctricos, versión final 22-nov): solo los equipos eléctricos de su área</summary>
     public int? AreaLiderElectricos { get; set; }
+    /// <summary>Versión 2 (EQE-22): "Contenedor" (Flota de Contenedores) o "Electrico" (Vehículos Eléctricos); null = todos</summary>
+    public string? Flujo { get; set; }
 }
 
 /// <summary>
@@ -39,6 +41,11 @@ public static class VehiculoFiltros
             query = query.Where(v => v.AreaId == area
                 || !db.TiposVehiculo.Any(t => t.Id == (int)v.Tipo && t.FlujoMantenimiento == EquiposElectricosService.Electrico));
         }
+
+        if (f.Flujo == EquiposElectricosService.Electrico)
+            query = query.Where(v => db.TiposVehiculo.Any(t => t.Id == (int)v.Tipo && t.FlujoMantenimiento == EquiposElectricosService.Electrico));
+        else if (f.Flujo == EquiposElectricosService.Contenedor)
+            query = query.Where(v => !db.TiposVehiculo.Any(t => t.Id == (int)v.Tipo && t.FlujoMantenimiento == EquiposElectricosService.Electrico));
 
         if (f.TiposPermitidos != null && f.TiposPermitidos.Any())
         {
