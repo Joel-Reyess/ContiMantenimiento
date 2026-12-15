@@ -1191,6 +1191,11 @@ public partial class EquiposElectricosService
             Encargado = empresaInfo?.Encargado?.NombreCompleto, TelefonoEncargado = empresaInfo?.Encargado?.Telefono,
             VerMontos = verMontos, MontoOrdenPago = verMontos ? pago?.MontoTotal : null, FolioOrdenPago = pago == null ? null : OrdenPagoService.Folio(pago.Id),
             FolioReporte = r?.Folio, Area = await _db.Areas.Where(x => x.Id == vehiculo.AreaId).Select(x => x.Nombre).FirstOrDefaultAsync(),
+            // Formato de OT del proveedor (VES-FMT-12)
+            Marca = vehiculo.Marca, Modelo = vehiculo.Modelo, NumeroSerie = vehiculo.NumeroSerie, FechaOrden = o.FechaCreacion,
+            FechaInicioTrabajo = o.FechaIngresoTaller ?? o.FechaAceptacion,
+            FechaTerminoTrabajo = preventivo ? o.FechaFinalizacion : o.FechaPruebas,
+            RefaccionesInstaladas = await RefaccionesInstaladasAsync(o.Id, refacciones),
             DiasEnEspera = o.Estado == EstadoOrdenTrabajoEnum.EsperandoRefacciones && refacciones.Count > 0
                 ? (int)(DateTime.UtcNow - refacciones.Where(x => x.Estado != EstadoRefaccion.Cancelada && x.Estado != EstadoRefaccion.EnInventario).Select(x => x.FechaSolicitud).DefaultIfEmpty(DateTime.UtcNow).Min()).TotalDays
                 : null,

@@ -362,6 +362,25 @@ public partial class EquiposElectricosService
             }).ToList();
     }
 
+    /// <summary>
+    /// «Refacciones instaladas» del formato de OT del proveedor (VES-FMT-12): los materiales de la orden, sumados por
+    /// artículo. Las piezas solicitadas entran aquí al registrar su factura; el número de parte es el que capturó el
+    /// técnico en la solicitud o, si no hay, el código del artículo en el inventario.
+    /// </summary>
+    private async Task<List<RefaccionInstaladaDto>> RefaccionesInstaladasAsync(int ordenId, List<RefaccionOrden> refacciones)
+    {
+        var materiales = await _db.MaterialesOrdenTrabajo.AsNoTracking().Where(m => m.OrdenTrabajoId == ordenId)
+            .GroupBy(m => new { m.ConsumibleId, m.Consumible.Codigo, m.Consumible.Nombre })
+            .Select(g => new { g.Key.ConsumibleId, g.Key.Codigo, g.Key.Nombre, Cantidad = g.Sum(m => m.Cantidad), Primero = g.Min(m => m.Id) })
+            .OrderBy(x => x.Primero).ToListAsync();
+        return materiales.Select(m => new RefaccionInstaladaDto
+        {
+            Cantidad = m.Cantidad,
+            NumeroParte = refacciones.Where(x => x.ConsumibleId == m.ConsumibleId && !string.IsNullOrWhiteSpace(x.NumeroParte)).Select(x => x.NumeroParte).FirstOrDefault() ?? m.Codigo,
+            Descripcion = m.Nombre
+        }).ToList();
+    }
+
     private async Task<List<RefaccionOrdenDto>> RefaccionesDtoAsync(OrdenTrabajo o, List<RefaccionOrden> refacciones, UsuarioFlujo u)
     {
         if (refacciones.Count == 0) return new List<RefaccionOrdenDto>();

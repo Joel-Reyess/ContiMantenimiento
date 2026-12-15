@@ -77,6 +77,27 @@ public class ElectricoInfoDto
     public int ItemsObservados { get; set; }
     public string? FolioReporte { get; set; }
     public string? Area { get; set; }
+
+    // ===== Orden de trabajo en el formato del proveedor (VES-FMT-12, EQE-33) =====
+    public string? Marca { get; set; }
+    public string? Modelo { get; set; }
+    public string? NumeroSerie { get; set; }
+    /// <summary>Fecha de la orden (creación)</summary>
+    public DateTime? FechaOrden { get; set; }
+    /// <summary>Inicio del trabajo: ingreso al taller (o la aceptación si aún no se confirmó el ingreso)</summary>
+    public DateTime? FechaInicioTrabajo { get; set; }
+    /// <summary>Término del trabajo: pruebas aprobadas (correctivo) o checklist terminado (preventivo)</summary>
+    public DateTime? FechaTerminoTrabajo { get; set; }
+    /// <summary>Refacciones y materiales registrados en la orden (las piezas que entraron por factura quedan aquí)</summary>
+    public List<RefaccionInstaladaDto> RefaccionesInstaladas { get; set; } = new();
+}
+
+/// <summary>Renglón de «Refacciones instaladas» del formato de OT del proveedor</summary>
+public class RefaccionInstaladaDto
+{
+    public decimal Cantidad { get; set; }
+    public string? NumeroParte { get; set; }
+    public required string Descripcion { get; set; }
 }
 
 /// <summary>Foto del antes o del después (EQE-26): no se modifica; registra usuario, fecha y hora</summary>
