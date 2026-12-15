@@ -214,6 +214,18 @@ export interface ElectricoInfo {
   itemsObservados?: number;
   folioReporte?: string;
   area?: string;
+
+  // ===== Orden de trabajo en el formato del proveedor (VES-FMT-12, EQE-33) =====
+  marca?: string;
+  modelo?: string;
+  numeroSerie?: string;
+  fechaOrden?: string;
+  /** Ingreso al taller (o la aceptación si aún no se confirma el ingreso) */
+  fechaInicioTrabajo?: string;
+  /** Pruebas aprobadas (correctivo) o checklist terminado (preventivo) */
+  fechaTerminoTrabajo?: string;
+  /** Materiales de la orden sumados por artículo (las piezas entran al registrar su factura) */
+  refaccionesInstaladas?: { cantidad: number; numeroParte?: string; descripcion: string }[];
 }
 
 export interface Flujo {

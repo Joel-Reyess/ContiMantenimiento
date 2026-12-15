@@ -44,7 +44,7 @@ function App() {
           {/* Rutas publicas */}
           <Route path="/login" element={<Login />} />
 
-          {/* Formato de entrega imprimible del flujo de equipos eléctricos (sin menú) */}
+          {/* Orden de trabajo imprimible del flujo de equipos eléctricos, formato VES-FMT-12 del proveedor (sin menú) */}
           <Route
             path="/formato-entrega/:id"
             element={

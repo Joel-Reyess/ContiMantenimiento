@@ -981,7 +981,7 @@ export function PanelElectrico({ flujo, onCambio }: PanelElectricoProps) {
           )}
           {puede('imprimirFormatoEntrega') && (
             <Button variant="outline" onClick={() => window.open(`/formato-entrega/${idOrden}`, '_blank')} className={largo} style={anchoMax} data-testid="formato-entrega">
-              <Printer className="h-4 w-4" /> Formato de entrega
+              <Printer className="h-4 w-4" /> Orden de trabajo (PDF)
             </Button>
           )}
           {puede('reasignarElectrico') && (
